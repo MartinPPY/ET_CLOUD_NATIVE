@@ -1,0 +1,13 @@
+# Local run of the frontend image only. The full stack (BFF, CRUD, PostgreSQL) lives in the backend compose.
+services:
+  frontend:
+    build: .
+    image: et-cloud-native/frontend:local
+    ports:
+      - "5173:80"
+    env_file:
+      - path: .env.local
+        required: false
+    environment:
+      VITE_AUTH_MODE: ${VITE_AUTH_MODE:-mock}
+      VITE_API_MODE: ${VITE_API_MODE:-mock}

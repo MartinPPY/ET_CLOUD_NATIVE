@@ -20,6 +20,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Documentación base del repositorio: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` y
   `CHANGELOG.md`.
 - Definición de la estrategia de branching Trunk Based Development y de la convención de commits (Conventional Commits).
+- Frontend React con tienda (catálogo, carrito, checkout y seguimiento de la venta) y panel de ventas procesadas
+  que solo muestra ventas `PROCESSED`.
+- Inicio de sesión con Microsoft Entra ID (Authorization Code + PKCE) y envío del access token a la API; vista de sesión
+  que distingue ID token de access token.
+- Modos simulados de autenticación y API para desarrollar el frontend sin depender del backend ni de Entra ID.
+- Imagen Docker del frontend (nginx) con configuración en tiempo de ejecución y health check `/healthz`.
+- Guía de configuración de Entra ID y propuesta de contrato Frontend ↔ BFF.
 
 ## [0.1.0] - 2026-12-09
 
