@@ -19,6 +19,8 @@ Encargado de realizar el BFF y el Microservicio que consumira tanto el front com
 
 Solo integrar el backend. no incluir apache kafka
 
+- ambos microservicios deben ser con springboot. pero el BFF puede estar hecho en cualquier lenguaje
+
 ### Gonzalo
 
 Encargado de realizar el frontend de la aplicación
@@ -26,3 +28,5 @@ Encargado de realizar el frontend de la aplicación
 - Implementar dos aplicaciones o una aplicación con dos vistas: carrito de compras con catálogo y checkout; panel de ventas procesadas.
 
 - Autenticar usuarios con Microsoft Entra ID mediante OpenID Connect y OAuth 2.0 Authorization Code con PKCE.
+
+- utilizar react.
