@@ -1,0 +1,30 @@
+# Changelog
+
+Todos los cambios relevantes de este proyecto se documentan en este archivo.
+
+El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta
+[Versionado Semántico](https://semver.org/lang/es/).
+
+## Cómo mantener este archivo
+
+- Registra los cambios en la sección `Unreleased` dentro del mismo PR que los introduce.
+- Agrupa las entradas bajo: `Added` (nuevo), `Changed` (modificado), `Deprecated` (obsoleto), `Removed` (eliminado),
+  `Fixed` (corregido) y `Security` (seguridad).
+- Escribe cada entrada como una línea breve orientada al impacto, no al detalle de implementación.
+- Al publicar una versión, mueve `Unreleased` a una sección `## [X.Y.Z] - AAAA-MM-DD` y deja `Unreleased` vacío.
+- Los cambios incompatibles (`BREAKING CHANGE`) incrementan la versión mayor y se destacan en `Changed` o `Removed`.
+
+## [Unreleased]
+
+### Added
+- Documentación base del repositorio: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` y
+  `CHANGELOG.md`.
+- Definición de la estrategia de branching Trunk Based Development y de la convención de commits (Conventional Commits).
+
+## [0.1.0] - 2026-12-09
+
+### Added
+- Commit inicial del repositorio y entrega de tareas iniciales del encargo.
+
+[Unreleased]: https://github.com/MartinPPY/et/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/MartinPPY/et/releases/tag/v0.1.0
