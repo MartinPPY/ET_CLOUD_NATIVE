@@ -9,6 +9,47 @@ variable "aws_region" {
   }
 }
 
+variable "db_engine_version" {
+  description = "PostgreSQL major version. Must match the one in backend/docker-compose.yml."
+  type        = string
+  default     = "16"
+}
+
+variable "db_instance_class" {
+  description = "RDS instance class"
+  type        = string
+  default     = "db.t3.micro"
+}
+
+variable "db_name" {
+  description = "Name of the initial database"
+  type        = string
+  default     = "sales_db"
+}
+
+variable "db_password" {
+  description = "Master password of the database. Set it with TF_VAR_db_password; never commit it."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(var.db_password) >= 8 && !can(regex("[/\"@ ]", var.db_password))
+    error_message = "The password needs at least 8 characters and cannot contain '/', '\"', '@' or spaces."
+  }
+}
+
+variable "db_username" {
+  description = "Master username of the database"
+  type        = string
+  default     = "sales_user"
+}
+
+variable "ec2_instance_type" {
+  description = "Instance type of the Kafka and monitoring hosts"
+  type        = string
+  default     = "t3.medium"
+}
+
 variable "private_subnet_cidrs" {
   description = "CIDR blocks of the private subnets, one per availability zone"
   type        = list(string)

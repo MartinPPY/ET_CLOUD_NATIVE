@@ -32,6 +32,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Guía de configuración de Entra ID y propuesta de contrato Frontend ↔ BFF.
 - Infraestructura de red en Terraform para AWS Academy: VPC con 2 zonas de disponibilidad, 2 subredes públicas, 2
   privadas y un NAT Gateway.
+- Base de datos RDS PostgreSQL 16 privada y tres instancias EC2 (`ec2-zookeeper`, `ec2-broker-2`, `ec2-monitoring`) con
+  Debian 13, Docker, Docker Compose y agente SSM, con grupos de seguridad separados para Kafka y monitoreo.
 
 ### Changed
 - Backend (`Administrador` y `Venta`) actualizado de Java 17 a Java 21 (toolchain de Gradle e imágenes Docker).
