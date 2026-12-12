@@ -23,6 +23,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Microservicio CRUD (`backend/Venta`) en Spring Boot con catálogo, registro transaccional de ventas `PENDING` + Outbox en PostgreSQL, publicador Kafka a `ventas-raw`, consumidores de `ventas-procesadas` y `ventas-rechazadas`, y filtro explícito `status=PROCESSED`.
 - BFF (`backend/Administrador`) en Spring Boot con contrato para vistas, coordinación HTTP al MS CRUD y autorización contextual por scopes (`Sales.Read`, `Sales.Write`).
 - `Dockerfile` para ambos servicios backend y `backend/docker-compose.yml` con PostgreSQL para simulación local sin Apache Kafka.
+- Frontend React con tienda (catálogo, carrito, checkout y seguimiento de la venta) y panel de ventas procesadas
+  que solo muestra ventas `PROCESSED`.
+- Inicio de sesión con Microsoft Entra ID (Authorization Code + PKCE) y envío del access token a la API; vista de sesión
+  que distingue ID token de access token.
+- Modos simulados de autenticación y API para desarrollar el frontend sin depender del backend ni de Entra ID.
+- Imagen Docker del frontend (nginx) con configuración en tiempo de ejecución y health check `/healthz`.
+- Guía de configuración de Entra ID y propuesta de contrato Frontend ↔ BFF.
 
 ## [0.1.0] - 2026-12-09
 
