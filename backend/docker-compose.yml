@@ -1,0 +1,83 @@
+# Local backend development stack: BFF (Administrador), MS CRUD (Venta), and PostgreSQL.
+# Apache Kafka is intentionally excluded from this local compose file.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: et-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sales_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sales_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sales_pass}
+    ports:
+      - "${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sales_user} -d ${POSTGRES_DB:-sales_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend-net
+
+  ms-crud:
+    build:
+      context: ./Venta
+      dockerfile: Dockerfile
+    image: et-cloud-native/ms-crud:local
+    container_name: et-ms-crud
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-sales_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-sales_user}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-sales_pass}
+      JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
+      APP_KAFKA_ENABLED: "false"
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
+    ports:
+      - "${MS_CRUD_PORT:-8086}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks:
+      - backend-net
+
+  bff:
+    build:
+      context: ./Administrador
+      dockerfile: Dockerfile
+    image: et-cloud-native/bff:local
+    container_name: et-bff
+    depends_on:
+      ms-crud:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      CRUD_BASE_URL: http://ms-crud:8081
+      APP_AUTH_MODE: ${APP_AUTH_MODE:-dev}
+      ENTRA_ISSUER_URI: ${ENTRA_ISSUER_URI:-}
+      ENTRA_API_CLIENT_ID: ${ENTRA_API_CLIENT_ID:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+    ports:
+      - "${BFF_PORT:-8085}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks:
+      - backend-net
+
+volumes:
+  postgres_data:
+
+networks:
+  backend-net:
+    driver: bridge
