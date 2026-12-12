@@ -30,6 +30,11 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Modos simulados de autenticación y API para desarrollar el frontend sin depender del backend ni de Entra ID.
 - Imagen Docker del frontend (nginx) con configuración en tiempo de ejecución y health check `/healthz`.
 - Guía de configuración de Entra ID y propuesta de contrato Frontend ↔ BFF.
+- Infraestructura de red en Terraform para AWS Academy: VPC con 2 zonas de disponibilidad, 2 subredes públicas, 2
+  privadas y un NAT Gateway.
+
+### Changed
+- Backend (`Administrador` y `Venta`) actualizado de Java 17 a Java 21 (toolchain de Gradle e imágenes Docker).
 
 ## [0.1.0] - 2026-12-09
 
