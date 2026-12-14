@@ -25,7 +25,6 @@ services:
     build:
       context: ./backend/Venta
       dockerfile: Dockerfile
-    image: et-cloud-native/ms-crud:local
     container_name: et-ms-crud
     depends_on:
       postgres:
@@ -53,7 +52,6 @@ services:
     build:
       context: ./backend/Administrador
       dockerfile: Dockerfile
-    image: et-cloud-native/bff:local
     container_name: et-bff
     depends_on:
       ms-crud:
@@ -80,7 +78,6 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    image: et-cloud-native/frontend:local
     container_name: et-frontend
     depends_on:
       bff:

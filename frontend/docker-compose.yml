@@ -2,7 +2,6 @@
 services:
   frontend:
     build: .
-    image: et-cloud-native/frontend:local
     ports:
       - "5173:80"
     env_file:
