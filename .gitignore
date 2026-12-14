@@ -1,0 +1,17 @@
+# Environment files (never commit local credentials or tenant config)
+.env
+.env.*
+!.env.example
+*.local
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+crash.log
+
+# OS files
+.DS_Store
+Thumbs.db

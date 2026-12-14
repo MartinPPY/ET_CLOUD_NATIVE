@@ -23,6 +23,7 @@ public class SecuritySharedConfig {
         configuration.setAllowedHeaders(List.of(
                 "Authorization",
                 "Content-Type",
+                "Accept",
                 SecurityConstants.HEADER_IDEMPOTENCY_KEY,
                 SecurityConstants.HEADER_CORRELATION_ID,
                 SecurityConstants.HEADER_DEV_SCOPES,

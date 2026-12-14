@@ -30,6 +30,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Modos simulados de autenticación y API para desarrollar el frontend sin depender del backend ni de Entra ID.
 - Imagen Docker del frontend (nginx) con configuración en tiempo de ejecución y health check `/healthz`.
 - Guía de configuración de Entra ID y propuesta de contrato Frontend ↔ BFF.
+- Orquestación unificada en `docker-compose.yml` raíz y `.env.example` para ejecutar Frontend + BFF + MS CRUD + PostgreSQL en modo producción local con Microsoft Entra ID y sin Kafka (`APP_KAFKA_ENABLED=false`).
+- Filtro `CorrelationIdResponseFilter` en el BFF (`backend/Administrador`) para propagar y devolver `X-Correlation-Id` en todas las respuestas, más soporte CORS explícito para `Accept` y pruebas de preflight.
+
+### Changed
+- Cliente HTTP del frontend (`frontend/src/api/httpApi.ts`) mejorado con envío automático de `X-Correlation-Id`, lectura de detalles de error del BFF (`ApiErrorResponse`) y manejo claro de errores de conexión.
+- `ShopPage` reinicia `Idempotency-Key` al modificar el carrito o cambiar de tienda tras un error, preservándola en reintentos del mismo checkout.
+- `SalesPage` carga tiendas en paralelo junto a las ventas procesadas para mostrar nombres legibles de tienda manteniendo el filtro estricto `PROCESSED`.
 
 ## [0.1.0] - 2026-12-09
 

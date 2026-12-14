@@ -50,7 +50,28 @@ export function ShopPage() {
     }
   }
 
-  const quantityOf = (product: Product) => cart.lines.find((l) => l.product.id === product.id)?.quantity ?? 0
+  const quantityByProduct = new Map(cart.lines.map((line) => [line.product.id, line.quantity]))
+  const quantityOf = (product: Product) => quantityByProduct.get(product.id) ?? 0
+
+  function handleStoreChange(nextStoreId: string) {
+    idempotencyKey.current = null
+    setStoreId(nextStoreId)
+  }
+
+  function handleAddProduct(product: Product) {
+    idempotencyKey.current = null
+    dispatch({ type: 'add', product })
+  }
+
+  function handleSetQuantity(productId: string, quantity: number) {
+    idempotencyKey.current = null
+    dispatch({ type: 'setQuantity', productId, quantity })
+  }
+
+  function handleRemoveProduct(productId: string) {
+    idempotencyKey.current = null
+    dispatch({ type: 'remove', productId })
+  }
 
   return (
     <div className="shop">
@@ -60,7 +81,7 @@ export function ShopPage() {
           {catalog.data && (
             <label className="field-inline">
               Tienda
-              <select value={selectedStore} onChange={(e) => setStoreId(e.target.value)}>
+              <select value={selectedStore} onChange={(e) => handleStoreChange(e.target.value)}>
                 {catalog.data.stores.map((store) => (
                   <option key={store.id} value={store.id}>
                     {store.name}
@@ -103,7 +124,7 @@ export function ShopPage() {
                 <button
                   className="btn btn-primary"
                   disabled={soldOut || maxed}
-                  onClick={() => dispatch({ type: 'add', product })}
+                  onClick={() => handleAddProduct(product)}
                 >
                   {inCart > 0 ? `Agregar (${inCart} en carrito)` : 'Agregar al carrito'}
                 </button>
@@ -132,14 +153,12 @@ export function ShopPage() {
                     max={line.product.stock}
                     value={line.quantity}
                     aria-label={`Cantidad de ${line.product.name}`}
-                    onChange={(e) =>
-                      dispatch({ type: 'setQuantity', productId: line.product.id, quantity: Number(e.target.value) })
-                    }
+                    onChange={(e) => handleSetQuantity(line.product.id, Number(e.target.value))}
                   />
                   <button
                     className="btn btn-icon"
                     aria-label={`Quitar ${line.product.name}`}
-                    onClick={() => dispatch({ type: 'remove', productId: line.product.id })}
+                    onClick={() => handleRemoveProduct(line.product.id)}
                   >
                     ×
                   </button>
