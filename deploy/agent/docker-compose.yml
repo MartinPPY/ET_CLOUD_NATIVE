@@ -1,0 +1,40 @@
+# Telemetry agent of every EC2 host (ec2-zookeeper, ec2-broker-2 and ec2-monitoring).
+# - Alloy ships the Docker container logs to Loki on ec2-monitoring.
+# - node-exporter publishes CPU, RAM, disk and network metrics on 9100 for Prometheus.
+# sg-kafka accepts every port from sg-monitoring, so Prometheus can scrape 9100 and 12345.
+name: et-agent
+
+services:
+  alloy:
+    image: grafana/alloy:${ALLOY_VERSION:?set ALLOY_VERSION in .env}
+    container_name: et-alloy
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    environment:
+      NODE_NAME: ${NODE_NAME:?set NODE_NAME in .env}
+      LOKI_URL: ${LOKI_URL:?set LOKI_URL in .env}
+    ports:
+      - "12345:12345"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+
+  node-exporter:
+    image: prom/node-exporter:${NODE_EXPORTER_VERSION:?set NODE_EXPORTER_VERSION in .env}
+    container_name: et-node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/.+)($$|/)
+    volumes:
+      - /:/host:ro,rslave
+
+volumes:
+  alloy_data:

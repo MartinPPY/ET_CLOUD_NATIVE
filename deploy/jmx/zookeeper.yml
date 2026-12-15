@@ -1,0 +1,10 @@
+# JMX Prometheus javaagent rules for ZooKeeper (port 9405).
+# Default names: org_apache_ZooKeeperService_StandaloneServer_port2181_* (NumAliveConnections,
+# OutstandingRequests, PacketsReceived...) and, per connection, ..._AvgLatency with labels name1/name2/name3.
+lowercaseOutputName: false
+lowercaseOutputLabelNames: false
+includeObjectNames:
+  - "org.apache.ZooKeeperService:*"
+  - "java.lang:*"
+rules:
+  - pattern: ".*"

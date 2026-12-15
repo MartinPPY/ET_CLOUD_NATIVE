@@ -1,0 +1,14 @@
+# JMX Prometheus javaagent rules for the Kafka brokers (port 9404).
+# Default names (no lowercase): kafka_server_BrokerTopicMetrics_OneMinuteRate{name="..."},
+# kafka_server_ReplicaManager_Value{name="..."}, kafka_controller_*, kafka_log_LogManager_Value, java_lang_*.
+# The Grafana dashboard kafka.json depends on these names.
+lowercaseOutputName: false
+lowercaseOutputLabelNames: false
+includeObjectNames:
+  - "kafka.server:*"
+  - "kafka.controller:*"
+  - "kafka.network:*"
+  - "kafka.log:*"
+  - "java.lang:*"
+rules:
+  - pattern: ".*"

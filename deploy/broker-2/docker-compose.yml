@@ -1,10 +1,31 @@
 # Kafka Broker 2 for the AWS cluster (runs on ec2-broker-2).
 # Connects to ZooKeeper on ec2-zookeeper over the private VPC network (sg-kafka).
 services:
+  # Downloads the JMX Prometheus javaagent once into a shared volume (Maven Central, through the NAT).
+  jmx-agent:
+    image: curlimages/curl:${CURL_VERSION:-8.11.1}
+    container_name: et-jmx-agent-init
+    restart: "no"
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - >-
+        test -s /opt/jmx-agent/jmx_prometheus_javaagent.jar ||
+        curl -fsSL -o /opt/jmx-agent/jmx_prometheus_javaagent.jar
+        https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/$${JMX_EXPORTER_VERSION}/jmx_prometheus_javaagent-$${JMX_EXPORTER_VERSION}.jar
+    environment:
+      JMX_EXPORTER_VERSION: ${JMX_EXPORTER_VERSION:?set JMX_EXPORTER_VERSION in .env}
+    volumes:
+      - jmx_agent:/opt/jmx-agent
+
   kafka-broker-2:
     image: confluentinc/cp-kafka:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
     container_name: et-kafka-broker-2
     restart: unless-stopped
+    depends_on:
+      jmx-agent:
+        condition: service_completed_successfully
     environment:
       KAFKA_BROKER_ID: 2
       KAFKA_ZOOKEEPER_CONNECT: ${EC2_ZOOKEEPER_PRIVATE_IP:?set EC2_ZOOKEEPER_PRIVATE_IP in .env}:${ZOOKEEPER_PORT:-2181}
@@ -21,12 +42,18 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS:-24}
       KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms512m -Xmx1024m}
+      # JMX exporter on 9404 (deploy/jmx/kafka.yml), scraped by Prometheus on ec2-monitoring.
+      KAFKA_OPTS: "-javaagent:/opt/jmx-agent/jmx_prometheus_javaagent.jar=9404:/opt/jmx/kafka.yml"
     ports:
       - "${KAFKA_PORT:-9092}:9092"
+      - "9404:9404"
     volumes:
       - kafka_data:/var/lib/kafka/data
+      - jmx_agent:/opt/jmx-agent:ro
+      - ../jmx/kafka.yml:/opt/jmx/kafka.yml:ro
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
+      # KAFKA_OPTS is cleared so that the CLI does not start a second JMX agent on 9404.
+      test: ["CMD-SHELL", "KAFKA_OPTS= kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       start_period: 25s
@@ -35,6 +62,7 @@ services:
       - kafka-net
 
 volumes:
+  jmx_agent:
   kafka_data:
 
 networks:
