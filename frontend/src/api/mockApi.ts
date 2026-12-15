@@ -40,6 +40,7 @@ interface StoredSale {
   storeId: string
   items: { productId: string; name: string; quantity: number; unitPrice: number }[]
   createdAt: string
+  eventTime: string
   idempotencyKey: string
   rejectReason: string | null
 }
@@ -86,11 +87,13 @@ export function createMockApi(): SalesApi {
       })
       const invalid = items.find((item) => item.unitPrice <= 0)
 
+      const nowIso = new Date().toISOString()
       const sale: StoredSale = {
         saleId: crypto.randomUUID(),
         storeId: request.storeId,
         items,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        eventTime: request.eventTime ?? nowIso,
         idempotencyKey,
         rejectReason: invalid ? `Precio inválido para ${invalid.name}` : null,
       }
@@ -114,7 +117,7 @@ export function createMockApi(): SalesApi {
           status,
           items: sale.items,
           total: sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0),
-          eventTime: sale.createdAt,
+          eventTime: sale.eventTime ?? sale.createdAt,
           processedAt: new Date(new Date(sale.createdAt).getTime() + PROCESSING_DELAY_MS).toISOString(),
         }
       })

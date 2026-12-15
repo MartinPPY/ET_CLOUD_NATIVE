@@ -21,6 +21,7 @@ export function ShopPage() {
   const [submitting, setSubmitting] = useState(false)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
   const [trackedSaleId, setTrackedSaleId] = useState<string | null>(null)
+  const [eventNotice, setEventNotice] = useState<string | null>(null)
   // Same key for every retry of the same checkout, so the backend can deduplicate it.
   const idempotencyKey = useRef<string | null>(null)
 
@@ -32,6 +33,7 @@ export function ShopPage() {
     idempotencyKey.current ??= crypto.randomUUID()
     setSubmitting(true)
     setCheckoutError(null)
+    setEventNotice(null)
     try {
       const result = await api.createSale(
         {
@@ -43,6 +45,56 @@ export function ShopPage() {
       idempotencyKey.current = null
       dispatch({ type: 'clear' })
       setTrackedSaleId(result.saleId)
+    } catch (err) {
+      setCheckoutError(errorText(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function triggerInvalidSale() {
+    if (!selectedStore || submitting) return
+    const invalidProduct = catalog.data?.products.find((p) => p.price <= 0)
+    const productId = invalidProduct?.id ?? 'p-999'
+    setSubmitting(true)
+    setCheckoutError(null)
+    setEventNotice(null)
+    try {
+      const result = await api.createSale(
+        {
+          storeId: selectedStore,
+          items: [{ productId, quantity: 1 }],
+        },
+        crypto.randomUUID(),
+      )
+      setTrackedSaleId(result.saleId)
+      setEventNotice(`Venta inválida enviada (${productId}).`)
+    } catch (err) {
+      setCheckoutError(errorText(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function triggerLateSale() {
+    if (!selectedStore || submitting) return
+    const validProduct = catalog.data?.products.find((p) => p.price > 0 && p.stock > 0)
+    const productId = validProduct?.id ?? 'p-001'
+    const lateEventTime = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    setSubmitting(true)
+    setCheckoutError(null)
+    setEventNotice(null)
+    try {
+      const result = await api.createSale(
+        {
+          storeId: selectedStore,
+          items: [{ productId, quantity: 1 }],
+          eventTime: lateEventTime,
+        },
+        crypto.randomUUID(),
+      )
+      setTrackedSaleId(result.saleId)
+      setEventNotice(`Venta tardía enviada (eventTime: ${lateEventTime}).`)
     } catch (err) {
       setCheckoutError(errorText(err))
     } finally {
@@ -180,6 +232,27 @@ export function ShopPage() {
         >
           {submitting ? 'Enviando…' : checkoutError ? 'Reintentar compra' : 'Confirmar compra'}
         </button>
+
+        <div className="event-actions" aria-label="Generador de eventos de prueba" style={{ marginTop: '1rem', display: 'grid', gap: '0.5rem' }}>
+          <p className="hint" style={{ margin: 0 }}>Simular eventos de prueba:</p>
+          <button
+            type="button"
+            className="btn btn-ghost btn-block"
+            disabled={submitting || !selectedStore}
+            onClick={() => void triggerInvalidSale()}
+          >
+            Crear venta inválida
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-block"
+            disabled={submitting || !selectedStore}
+            onClick={() => void triggerLateSale()}
+          >
+            Crear venta tardía
+          </button>
+          {eventNotice && <p className="muted small" style={{ margin: 0 }}>{eventNotice}</p>}
+        </div>
 
         {trackedSaleId && <OrderTracker saleId={trackedSaleId} onClose={() => setTrackedSaleId(null)} />}
       </aside>
