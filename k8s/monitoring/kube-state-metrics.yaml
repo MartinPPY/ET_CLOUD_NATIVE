@@ -80,6 +80,8 @@ spec:
           args:
             - --port=8080
             - --telemetry-port=8081
+            # Exposes the "app" pod label as kube_pod_labels{label_app=...} for the dashboards.
+            - --metric-labels-allowlist=pods=[app]
           ports:
             - name: http-metrics
               containerPort: 8080

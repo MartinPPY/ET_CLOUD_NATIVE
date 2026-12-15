@@ -50,6 +50,17 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Frontend en el bucket privado `et-cloud-native-frontend` servido por **CloudFront** (HTTPS).
 - Manifiestos de Kubernetes en `k8s/` y guía `DEPLOY_EKS.md` con los comandos de build, push a ECR, despliegue y
   destrucción.
+- **Observabilidad** centralizada en `ec2-monitoring` (`deploy/monitoring`): Prometheus con *remote write*, Loki y
+  Grafana publicados en `<api_endpoint>/grafana` (API Gateway → ALB interno) con login de Microsoft Entra ID y
+  datasources Prometheus, Loki y CloudWatch.
+- Agente de las EC2 (`deploy/agent`) con Alloy (logs de Docker → Loki) y node-exporter, y exporter JMX de Prometheus
+  para ZooKeeper (9405) y los brokers Kafka (9404) en `deploy/zookeeper` y `deploy/broker-2`.
+- Agentes de telemetría del cluster EKS (`k8s/monitoring`): DaemonSet de Alloy (kubelet, cAdvisor, pods anotados y
+  logs de pods), node-exporter y kube-state-metrics.
+- Métricas Prometheus (`/actuator/prometheus`) en los cuatro microservicios con Micrometer, etiquetadas por
+  `application` y con histogramas de latencia HTTP.
+- Dashboards de Grafana: resumen, cluster EKS, microservicios, Kafka y ZooKeeper, infraestructura EC2, servicios AWS
+  (CloudWatch) y logs, generados por `deploy/monitoring/grafana/generate-dashboards.js`.
 
 ### Changed
 - Contrato Outbox de `backend/Venta` (`SaleRawEvent` y `OutboxPublisherService`) ampliado de forma compatible hacia atrás con `eventId` y cabecera Kafka `X-Event-Id`.
@@ -61,6 +72,10 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Kafka UI de `ec2-zookeeper` (`deploy/zookeeper`) se publica en `<api_endpoint>/kafka-ui` a través de API Gateway y
   del ALB interno, con login OAuth2 de Microsoft Entra ID en lugar de usuario y contraseña; `sg-kafka` solo acepta su
   puerto desde `alb-sg`.
+- `sg-monitoring` acepta además la telemetría de los nodos EKS (mismos puertos de `monitoring_ingress_ports`) y el
+  puerto de Grafana desde `alb-sg`.
+- El ALB responde `403` a `/actuator/prometheus` y `/actuator/metrics` para que las métricas del BFF solo sean
+  accesibles dentro del cluster.
 - `SalesPage` carga tiendas en paralelo junto a las ventas procesadas para mostrar nombres legibles de tienda manteniendo el filtro estricto `PROCESSED`.
 
 ## [0.1.0] - 2026-12-09

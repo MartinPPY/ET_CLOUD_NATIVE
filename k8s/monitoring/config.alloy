@@ -198,8 +198,11 @@ discovery.relabel "annotated_pods" {
   }
 }
 
+// honor_labels keeps the namespace/pod/node labels of kube-state-metrics series (they describe
+// the object, not the kube-state-metrics pod) instead of renaming them to exported_*.
 prometheus.scrape "pods" {
   job_name        = "kubernetes-pods"
+  honor_labels    = true
   targets         = discovery.relabel.annotated_pods.output
   scrape_interval = "15s"
   forward_to      = [prometheus.remote_write.monitoring.receiver]

@@ -80,7 +80,8 @@ Muestra el ID e IP privada de cada EC2 para completar los `.env` de `deploy/`.
 ```powershell
 aws ssm start-session --target <ec2-zookeeper-id>
 ```
-Abre una sesión en la EC2 sin SSH ni puertos públicos; ahí copia `deploy/zookeeper`, crea su `.env` desde
+Abre una sesión en la EC2 sin SSH ni puertos públicos; ahí copia `deploy/zookeeper` junto con `deploy/jmx` (el
+compose monta `../jmx` para el exporter JMX de Prometheus), crea su `.env` desde
 `.env.example` (incluido el client secret de Kafka UI) y ejecuta `docker compose up -d`. Repite en `ec2-broker-2`
 con `deploy/broker-2` y luego crea los topics con `docker compose --profile init run --rm kafka-init` en
 `ec2-zookeeper`.
@@ -188,7 +189,59 @@ aws cloudfront create-invalidation --distribution-id (terraform -chdir=terraform
 ```
 Invalida la caché de CloudFront para servir la versión nueva.
 
-## 7. Verificación
+## 7. Observabilidad
+
+Prometheus, Loki y Grafana corren en `ec2-monitoring` (`deploy/monitoring`). Las EC2 de Kafka entregan métricas JMX
+(9404/9405) y de host (node-exporter, 9100), y sus logs de Docker a través de Alloy (`deploy/agent`). En EKS, un DaemonSet
+de Alloy (`k8s/monitoring`) envía las métricas de kubelet/cAdvisor, node-exporter, kube-state-metrics y los
+microservicios (`/actuator/prometheus`) por *remote write*, y los logs de los pods a Loki. Grafana además lee
+CloudWatch (RDS, ALB, API Gateway, NAT, CloudFront y EC2) con las credenciales de `LabInstanceProfile`.
+
+```powershell
+terraform -chdir=terraform output -raw monitoring_private_ip; terraform -chdir=terraform output -raw grafana_url
+```
+Muestra la IP privada de `ec2-monitoring` (destino de los agentes) y la URL pública de Grafana.
+
+En Entra ID, crea un registro de aplicación **Web** para Grafana con la URI de redirección
+`<grafana_url>/login/azuread` y un client secret. Opcional: define los app roles `Admin`, `Editor` y `Viewer`
+(sin rol, el usuario entra como `Viewer`).
+
+```powershell
+aws ssm start-session --target <ec2-monitoring-id>
+```
+En `ec2-monitoring` copia `deploy/monitoring` y `deploy/agent`. Crea `deploy/monitoring/.env` desde `.env.example`
+(IPs privadas, `GRAFANA_ROOT_URL` con `/` final, contraseña de admin y client secret de Grafana) y ejecuta
+`docker compose up -d` en `deploy/monitoring`. Luego crea `deploy/agent/.env` con `NODE_NAME=ec2-monitoring` y
+ejecuta `docker compose up -d` en `deploy/agent`.
+
+En `ec2-zookeeper` y `ec2-broker-2`, copia `deploy/agent`, crea su `.env` (`NODE_NAME=ec2-zookeeper` o
+`ec2-broker-2` y `LOKI_URL` hacia `ec2-monitoring`) y ejecuta `docker compose up -d`. Si los stacks de Kafka ya
+estaban corriendo, vuelve a ejecutar `docker compose up -d` en `deploy/zookeeper` y `deploy/broker-2` para cargar el
+exporter JMX.
+
+```powershell
+Copy-Item k8s/monitoring/config.env.example k8s/monitoring/config.env
+```
+Crea la configuración de los agentes de EKS; reemplaza `<EC2_MONITORING_PRIVATE_IP>` por la IP privada de `ec2-monitoring`.
+
+```powershell
+kubectl apply -k k8s/monitoring; kubectl -n monitoring get pods -o wide
+```
+Despliega Alloy y node-exporter (uno por nodo) y kube-state-metrics en el namespace `monitoring`.
+
+```powershell
+aws ssm start-session --target <ec2-monitoring-id> --document-name AWS-StartPortForwardingSession --parameters "portNumber=9090,localPortNumber=9090"
+```
+Abre Prometheus en `http://localhost:9090/targets` sin exponerlo: los jobs `kafka-brokers`, `zookeeper`,
+`node-exporter` y `alloy-ec2` deben estar `UP`, y `up{job="kubernetes-pods"}` debe devolver los 4 microservicios,
+node-exporter y kube-state-metrics.
+
+Los dashboards se aprovisionan en la carpeta **ET Sales**: Resumen, Cluster EKS, Microservicios, Kafka y ZooKeeper,
+Infraestructura EC2, Servicios AWS (CloudWatch) y Logs. Se generan con
+`node deploy/monitoring/grafana/generate-dashboards.js deploy/monitoring/grafana/provisioning/dashboards`; si los editas en la UI,
+lleva el cambio al script.
+
+## 8. Verificación
 
 ```powershell
 curl.exe -i "$API/stores"
@@ -205,10 +258,16 @@ Start-Process "$WEB"; Start-Process (terraform -chdir=terraform output -raw kafk
 ```
 Abre el frontend (login con Entra ID) y Kafka UI (redirige al login de Entra ID y muestra el cluster `et-aws`).
 
-## 8. Destrucción completa
+```powershell
+Start-Process (terraform -chdir=terraform output -raw grafana_url); curl.exe -i "$API/actuator/prometheus"
+```
+Abre Grafana (login con Entra ID). Las métricas del BFF no deben ser accesibles desde fuera: sin token, el JWT
+Authorizer responde `401`, y con token el ALB responde `403`.
+
+## 9. Destrucción completa
 
 ```powershell
-kubectl delete -k k8s --ignore-not-found
+kubectl delete -k k8s/monitoring --ignore-not-found; kubectl delete -k k8s --ignore-not-found
 ```
 Elimina los recursos de Kubernetes (opcional: ninguno crea recursos AWS fuera de Terraform).
 
@@ -224,4 +283,4 @@ build), RDS, EC2 y la VPC.
   `Service type: LoadBalancer` ni volúmenes persistentes: todo recurso AWS está en el estado de Terraform.
 - Kafka UI detrás de API Gateway tiene un timeout de 30 s y respuestas con buffer: el seguimiento en vivo de mensajes
   puede cortarse. Para eso usa un túnel SSM (`aws ssm start-session --document-name AWS-StartPortForwardingSession`).
-- Nunca commitees `k8s/config.env`, los `.env` de `deploy/` ni `terraform.tfvars` con secretos.
+- Nunca commitees `k8s/config.env`, `k8s/monitoring/config.env`, los `.env` de `deploy/` ni `terraform.tfvars` con secretos.
