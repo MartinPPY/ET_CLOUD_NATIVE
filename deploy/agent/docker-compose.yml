@@ -1,4 +1,4 @@
-# Telemetry agent of every EC2 host (ec2-zookeeper, ec2-broker-2 and ec2-monitoring).
+# Telemetry agent of every EC2 host (ec2-zookeeper, ec2-broker-1, ec2-broker-2 and ec2-monitoring).
 # - Alloy ships the Docker container logs to Loki on ec2-monitoring.
 # - node-exporter publishes CPU, RAM, disk and network metrics on 9100 for Prometheus.
 # sg-kafka accepts every port from sg-monitoring, so Prometheus can scrape 9100 and 12345.

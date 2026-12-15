@@ -6,9 +6,9 @@ Despliega en las EC2 creadas por Terraform:
 | Target | Hosts | Qué hace |
 |---|---|---|
 | `monitoring` | `ec2-monitoring` | Prometheus, Loki y Grafana (`deploy/monitoring`) |
-| `kafka` | `ec2-zookeeper`, `ec2-broker-2` | ZooKeeper, broker 1 y Kafka UI, broker 2 y creación de los 6 topics |
+| `kafka` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2` | ZooKeeper y Kafka UI (subred pública), los 2 brokers (`deploy/broker`, subredes privadas) y creación de los 6 topics |
 | `frontend` | `ec2-frontend` | Build y arranque del frontend (`deploy/frontend`) |
-| `agent` | `ec2-zookeeper`, `ec2-broker-2`, `ec2-monitoring` | Alloy + node-exporter (`deploy/agent`), después de `monitoring` |
+| `agent` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2`, `ec2-monitoring` | Alloy + node-exporter (`deploy/agent`), después de `monitoring` |
 
 ## Cómo funciona
 

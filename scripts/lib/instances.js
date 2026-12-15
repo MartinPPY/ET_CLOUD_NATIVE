@@ -4,6 +4,7 @@ import { DescribeInstancesCommand } from '@aws-sdk/client-ec2';
 export const HOSTS = {
   frontend: 'ec2-frontend',
   zookeeper: 'ec2-zookeeper',
+  broker1: 'ec2-broker-1',
   broker2: 'ec2-broker-2',
   monitoring: 'ec2-monitoring',
 };

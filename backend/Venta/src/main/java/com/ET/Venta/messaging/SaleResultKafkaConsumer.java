@@ -29,7 +29,8 @@ public class SaleResultKafkaConsumer {
             SaleProcessedEvent event = objectMapper.readValue(payload, SaleProcessedEvent.class);
             saleResultService.handleProcessedSale(event, payload);
         } catch (JacksonException ex) {
-            log.error("Failed to deserialize processed sale payload: {}", payload, ex);
+            // Not retryable: the error handler sends it straight to ventas-raw-dlq.
+            throw new IllegalArgumentException("Malformed processed sale payload: " + ex.getOriginalMessage(), ex);
         }
     }
 
@@ -42,7 +43,8 @@ public class SaleResultKafkaConsumer {
             SaleRejectedEvent event = objectMapper.readValue(payload, SaleRejectedEvent.class);
             saleResultService.handleRejectedSale(event, payload);
         } catch (JacksonException ex) {
-            log.error("Failed to deserialize rejected sale payload: {}", payload, ex);
+            // Not retryable: the error handler sends it straight to ventas-raw-dlq.
+            throw new IllegalArgumentException("Malformed rejected sale payload: " + ex.getOriginalMessage(), ex);
         }
     }
 }

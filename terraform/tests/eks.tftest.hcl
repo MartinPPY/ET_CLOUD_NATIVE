@@ -21,8 +21,8 @@ variables {
   subnet_ids                   = ["subnet-a", "subnet-b"]
 
   node_groups = {
-    api        = { subnet_index = 0 }
-    processing = { subnet_index = 1 }
+    api        = { subnet_indexes = [0], desired_size = 1, min_size = 1, max_size = 2 }
+    processing = { subnet_indexes = [0, 1], desired_size = 1, min_size = 1, max_size = 2 }
   }
 }
 
@@ -54,9 +54,17 @@ run "cluster" {
       group.labels.workload == key &&
       group.scaling_config[0].desired_size == 1 &&
       group.scaling_config[0].min_size == 1 &&
-      group.scaling_config[0].max_size == 1
+      group.scaling_config[0].max_size == 2
     ])
-    error_message = "Each node group must have exactly one node labeled with its workload."
+    error_message = "Each node group must start with one node labeled with its workload and allow scaling out to two."
+  }
+
+  assert {
+    condition = (
+      toset(aws_eks_node_group.main["api"].subnet_ids) == toset(["subnet-a"]) &&
+      toset(aws_eks_node_group.main["processing"].subnet_ids) == toset(["subnet-a", "subnet-b"])
+    )
+    error_message = "Each node group must use the subnets selected by subnet_indexes."
   }
 
   assert {

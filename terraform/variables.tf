@@ -128,6 +128,17 @@ variable "eks_node_instance_type" {
   default     = "t3.medium"
 }
 
+variable "eks_node_group_max_size" {
+  description = "Maximum nodes per EKS node group (each starts with one). Leaves room for the scale-out demo; keep the AWS Academy instance limit in mind."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.eks_node_group_max_size >= 1 && var.eks_node_group_max_size <= 3
+    error_message = "eks_node_group_max_size must be between 1 and 3."
+  }
+}
+
 variable "eks_version" {
   description = "Kubernetes version of the EKS cluster. Null uses the latest version available when the cluster is created."
   type        = string

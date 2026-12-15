@@ -60,4 +60,8 @@ public class OutboxEventEntity {
 
     @Column(name = "published_at")
     private Instant publishedAt;
+
+    /** Earliest moment of the next publish attempt (exponential backoff). Null means "now". */
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
 }

@@ -63,7 +63,7 @@ resource "aws_eks_node_group" "main" {
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "${var.cluster_name}-${each.key}"
   node_role_arn   = var.role_arn
-  subnet_ids      = [var.subnet_ids[each.value.subnet_index]]
+  subnet_ids      = [for index in each.value.subnet_indexes : var.subnet_ids[index]]
 
   ami_type       = "AL2023_x86_64_STANDARD"
   capacity_type  = "ON_DEMAND"
@@ -74,11 +74,11 @@ resource "aws_eks_node_group" "main" {
     workload = each.key
   }
 
-  # Exactly one node per group: one for the API services, one for the processors.
+  # One node per group by default; max_size leaves room for the scale-out demo.
   scaling_config {
-    desired_size = 1
-    min_size     = 1
-    max_size     = 1
+    desired_size = each.value.desired_size
+    min_size     = each.value.min_size
+    max_size     = each.value.max_size
   }
 
   update_config {
@@ -87,6 +87,11 @@ resource "aws_eks_node_group" "main" {
 
   tags = {
     Name = "${var.cluster_name}-${each.key}"
+  }
+
+  # The demo scales the group with the AWS CLI; a later apply must not undo it.
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
   }
 
   depends_on = [aws_eks_addon.pre_nodes]

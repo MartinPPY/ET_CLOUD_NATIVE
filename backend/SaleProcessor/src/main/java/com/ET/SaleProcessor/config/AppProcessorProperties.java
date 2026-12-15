@@ -16,6 +16,11 @@ public class AppProcessorProperties {
     private String stateDir = "/var/lib/kafka-streams";
     private long commitIntervalMs = 1000L;
     private long cacheMaxBytes = 0L;
+    /**
+     * Kafka Streams processing.guarantee. exactly_once_v2 commits the dedup store, the outputs and the
+     * consumed offsets in one transaction, so a crash can neither lose nor duplicate a sale.
+     */
+    private String processingGuarantee = "exactly_once_v2";
     private Topics topics = new Topics();
     private Duration windowSize = Duration.ofMinutes(1);
     private Duration windowGrace = Duration.ofSeconds(15);
@@ -29,5 +34,6 @@ public class AppProcessorProperties {
         private String salesProcessed = "ventas-procesadas";
         private String salesRejected = "ventas-rechazadas";
         private String salesAggregated = "ventas-agregadas";
+        private String salesRawDlq = "ventas-raw-dlq";
     }
 }

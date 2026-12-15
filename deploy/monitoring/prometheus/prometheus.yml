@@ -23,9 +23,9 @@ scrape_configs:
   # JMX Prometheus javaagent of every broker (port 9404, deploy/jmx/kafka.yml).
   - job_name: kafka-brokers
     static_configs:
-      - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:9404"]
+      - targets: ["${EC2_BROKER_1_PRIVATE_IP}:9404"]
         labels:
-          node: ec2-zookeeper
+          node: ec2-broker-1
           broker: kafka-broker-1
       - targets: ["${EC2_BROKER_2_PRIVATE_IP}:9404"]
         labels:
@@ -45,6 +45,9 @@ scrape_configs:
       - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:9100"]
         labels:
           node: ec2-zookeeper
+      - targets: ["${EC2_BROKER_1_PRIVATE_IP}:9100"]
+        labels:
+          node: ec2-broker-1
       - targets: ["${EC2_BROKER_2_PRIVATE_IP}:9100"]
         labels:
           node: ec2-broker-2
@@ -58,6 +61,9 @@ scrape_configs:
       - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:12345"]
         labels:
           node: ec2-zookeeper
+      - targets: ["${EC2_BROKER_1_PRIVATE_IP}:12345"]
+        labels:
+          node: ec2-broker-1
       - targets: ["${EC2_BROKER_2_PRIVATE_IP}:12345"]
         labels:
           node: ec2-broker-2

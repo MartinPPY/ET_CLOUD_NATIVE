@@ -71,7 +71,14 @@ output "frontend_url" {
 
 output "kafka_bootstrap_servers" {
   description = "Private bootstrap servers of the Kafka brokers"
-  value       = join(",", [for name in ["ec2-zookeeper", "ec2-broker-2"] : "${module.compute.instances[name].private_ip}:${var.kafka_broker_port}"])
+  value       = join(",", [for name in ["ec2-broker-1", "ec2-broker-2"] : "${module.compute.instances[name].private_ip}:${var.kafka_broker_port}"])
+}
+
+output "kafka_private_ips" {
+  description = "Private IPs of the Kafka hosts (ZooKeeper and both brokers)"
+  value = {
+    for name in ["ec2-zookeeper", "ec2-broker-1", "ec2-broker-2"] : name => module.compute.instances[name].private_ip
+  }
 }
 
 output "kafka_ui_url" {

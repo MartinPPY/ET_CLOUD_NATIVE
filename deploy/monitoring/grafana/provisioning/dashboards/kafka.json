@@ -1,7 +1,7 @@
 {
   "uid": "et-kafka",
   "title": "ET Sales · Kafka y ZooKeeper",
-  "description": "Brokers (ec2-zookeeper y ec2-broker-2) y ZooKeeper vía JMX exporter.",
+  "description": "Brokers (ec2-broker-1 y ec2-broker-2, subredes privadas) y ZooKeeper (ec2-zookeeper) vía JMX exporter.",
   "tags": [
     "et-sales",
     "kafka"
@@ -1203,7 +1203,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{source=\"ec2\", node=~\"ec2-zookeeper|ec2-broker-2\"}",
+          "expr": "{source=\"ec2\", node=~\"ec2-zookeeper|ec2-broker-1|ec2-broker-2\"}",
           "queryType": "range"
         }
       ],

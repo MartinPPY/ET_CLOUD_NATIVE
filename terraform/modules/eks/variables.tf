@@ -46,14 +46,35 @@ variable "monitoring_security_group_id" {
 }
 
 variable "node_groups" {
-  description = "Node groups keyed by workload label, each with the index of the subnet it runs in"
+  description = <<-EOT
+    Node groups keyed by workload label: the indexes of the subnets they run in and the size of their
+    Auto Scaling group. desired_size only applies on creation; afterwards it can be changed for the
+    scale-out demo (aws eks update-nodegroup-config) without Terraform reverting it.
+    Changing subnet_indexes replaces the node group.
+  EOT
   type = map(object({
-    subnet_index = number
+    subnet_indexes = list(number)
+    desired_size   = number
+    min_size       = number
+    max_size       = number
   }))
 
   validation {
     condition     = length(var.node_groups) == 2
     error_message = "The cluster must have exactly two node groups."
+  }
+
+  validation {
+    condition = alltrue([
+      for group in values(var.node_groups) :
+      group.min_size >= 1 && group.min_size <= group.desired_size && group.desired_size <= group.max_size
+    ])
+    error_message = "Each node group needs 1 <= min_size <= desired_size <= max_size."
+  }
+
+  validation {
+    condition     = alltrue([for group in values(var.node_groups) : length(group.subnet_indexes) > 0])
+    error_message = "Each node group needs at least one subnet."
   }
 }
 

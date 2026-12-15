@@ -1,7 +1,7 @@
 {
   "uid": "et-ec2-infra",
   "title": "ET Sales · Infraestructura EC2",
-  "description": "ec2-zookeeper, ec2-broker-2 y ec2-monitoring (node-exporter, Alloy y logs de Docker).",
+  "description": "ec2-zookeeper, ec2-broker-1, ec2-broker-2 y ec2-monitoring (node-exporter, Alloy y logs de Docker).",
   "tags": [
     "et-sales",
     "ec2"

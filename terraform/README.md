@@ -20,7 +20,8 @@ Hay un solo NAT Gateway, en la subred pública de `us-east-1a`.
 
 | Instancia      | Subred    | IP pública | Grupo de seguridad |
 |----------------|-----------|------------|--------------------|
-| ec2-zookeeper  | public-a  | Sí (+ EIP opcional) | sg-kafka, sg-kafka-ui |
+| ec2-zookeeper  | public-a  | Sí (+ EIP opcional) | sg-zookeeper, sg-kafka-ui |
+| ec2-broker-1   | private-a | No         | sg-kafka           |
 | ec2-broker-2   | private-b | No         | sg-kafka           |
 | ec2-monitoring | public-a  | Sí (+ EIP opcional) | sg-monitoring |
 | ec2-frontend   | public-a  | Sí (+ EIP opcional) | sg-frontend |
@@ -28,23 +29,40 @@ Hay un solo NAT Gateway, en la subred pública de `us-east-1a`.
 Las instancias se crean solo después del NAT Gateway, porque descargan los paquetes a través de él. Kafka, ZooKeeper y
 las herramientas de monitoreo todavía no se instalan.
 
+**Por qué cada componente está en esa subred**
+
+- **Subred pública (`public-a`)**, solo lo que necesita una Elastic IP y un DNS público:
+  - `ec2-frontend`.
+  - `ec2-monitoring` (Grafana).
+  - `ec2-zookeeper` (Kafka UI en `kafka.martin-romero.cl`).
+  - ZooKeeper comparte ese host, pero `sg-zookeeper` solo acepta el 2181 desde los brokers (`sg-kafka`), así que no es
+    alcanzable desde internet.
+- **Subredes privadas**, todo lo que guarda o mueve datos:
+  - Los dos brokers, uno por AZ (`ec2-broker-1` en `private-a` y `ec2-broker-2` en `private-b`). Así, una caída de AZ
+    deja una réplica viva (RF=2, `min.insync.replicas=1`).
+  - RDS, los nodos EKS y el ALB interno.
+  - Salen a internet solo por el NAT Gateway (paquetes, imágenes y SSM).
+- **Administración:** ninguna instancia abre el puerto 22; todo se hace por SSM (`LabInstanceProfile`).
+
 **Grupos de seguridad**
 
 | Grupo         | Entrada permitida                  |
 |---------------|------------------------------------|
-| sg-kafka      | sg-kafka, sg-monitoring y `kafka_broker_port` (9092) desde el cluster EKS |
+| sg-kafka      | sg-kafka (replicación entre brokers), sg-monitoring, `kafka_broker_port` (9092) desde sg-zookeeper (Kafka UI / kafka-init) y desde el cluster EKS |
+| sg-zookeeper  | TCP 2181 solo desde sg-kafka; 9405, 9100 y 12345 solo desde sg-monitoring |
 | sg-kafka-ui   | TCP 80 (HTTP) y TCP 443 (HTTPS) desde internet (`0.0.0.0/0`), solo en `ec2-zookeeper` |
-| sg-monitoring | TCP 80/443 desde internet (`0.0.0.0/0`) y `monitoring_ingress_ports` (3100, 4317, 4318, 9090) desde `sg-kafka` y EKS |
+| sg-monitoring | TCP 80/443 desde internet (`0.0.0.0/0`) y `monitoring_ingress_ports` (3100, 4317, 4318, 9090) desde `sg-kafka`, `sg-zookeeper` y EKS |
 | sg-frontend   | TCP 80 (HTTP) y TCP 443 (HTTPS) desde internet (`0.0.0.0/0`) |
 | sg-rds        | puerto 5432 desde las subredes privadas y desde el cluster EKS |
 | sg-alb        | puerto 80 solo desde el VPC Link de API Gateway |
 | cluster EKS   | `bff_node_port` (30080) solo desde sg-alb |
 
-AWS no permite nombres de grupo que empiecen con `sg-`: el nombre real es `kafka-sg`, `kafka-ui-sg`, `monitoring-sg`, `frontend-sg`, `rds-sg` y
-`alb-sg`, y el tag `Name` lleva `sg-kafka`, `sg-kafka-ui`, `sg-monitoring`, `sg-frontend`, `sg-rds` y `sg-alb`.
+AWS no permite nombres de grupo que empiecen con `sg-`: el nombre real es `kafka-sg`, `zookeeper-sg`, `kafka-ui-sg`, `monitoring-sg`, `frontend-sg`, `rds-sg` y
+`alb-sg`, y el tag `Name` lleva `sg-kafka`, `sg-zookeeper`, `sg-kafka-ui`, `sg-monitoring`, `sg-frontend`, `sg-rds` y `sg-alb`.
 
 **EKS** (`et-sales-eks`, sin Auto Mode) con el control plane administrado por AWS y 2 nodos `t3.medium`, uno por
-node group:
+node group. Cada grupo puede crecer hasta `eks_node_group_max_size` nodos (2 por defecto) para la demo de scale-out
+(`DEPLOY_EKS.md` §7.1). Terraform ignora los cambios de `desired_size` hechos con la CLI.
 
 | Node group | Label `workload` | Subred    | Microservicios                 |
 |------------|------------------|-----------|--------------------------------|

@@ -6,11 +6,14 @@ import com.ET.SaleProcessor.config.AppProcessorProperties;
 import com.ET.SaleProcessor.event.IdempotencyRecord;
 import com.ET.SaleProcessor.event.SaleAggregatedEvent;
 import com.ET.SaleProcessor.event.SaleProcessedEvent;
+import com.ET.SaleProcessor.event.SaleRawDlqEvent;
 import com.ET.SaleProcessor.event.SaleRejectedEvent;
 import com.ET.SaleProcessor.event.SaleValidatedEvent;
 import com.ET.SaleProcessor.event.SaleValidatedItemEvent;
 import com.ET.SaleProcessor.service.SaleBusinessRulesService;
+import com.ET.SaleProcessor.streams.LateEventObserverProcessor;
 import com.ET.SaleProcessor.streams.SaleBusinessTopology;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,6 +44,8 @@ class SaleBusinessTopologyTest {
     private TestOutputTopic<String, String> processedTopic;
     private TestOutputTopic<String, String> rejectedTopic;
     private TestOutputTopic<String, String> aggregatedTopic;
+    private TestOutputTopic<String, String> dlqTopic;
+    private SimpleMeterRegistry meterRegistry;
 
     @BeforeEach
     void setUp() {
@@ -58,7 +63,8 @@ class SaleBusinessTopologyTest {
                 properties,
                 businessRulesService,
                 objectMapper,
-                clock
+                clock,
+                meterRegistry = new SimpleMeterRegistry()
         );
 
         StreamsBuilder builder = new StreamsBuilder();
@@ -71,6 +77,7 @@ class SaleBusinessTopologyTest {
         streamProps.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, Serdes.StringSerde.class.getName());
         streamProps.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, Serdes.StringSerde.class.getName());
         streamProps.put(StreamsConfig.STATESTORE_CACHE_MAX_BYTES_CONFIG, 0L);
+        streamProps.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
 
         testDriver = new TopologyTestDriver(topology, streamProps);
         validatedTopic = testDriver.createInputTopic(
@@ -90,6 +97,11 @@ class SaleBusinessTopologyTest {
         );
         aggregatedTopic = testDriver.createOutputTopic(
                 "ventas-agregadas",
+                Serdes.String().deserializer(),
+                Serdes.String().deserializer()
+        );
+        dlqTopic = testDriver.createOutputTopic(
+                "ventas-raw-dlq",
                 Serdes.String().deserializer(),
                 Serdes.String().deserializer()
         );
@@ -250,5 +262,69 @@ class SaleBusinessTopologyTest {
         KeyValueStore<String, String> dedupStore = testDriver.getKeyValueStore(SaleBusinessTopology.DEDUP_STORE_NAME);
         IdempotencyRecord stored = objectMapper.readValue(dedupStore.get("evt-rej-1"), IdempotencyRecord.class);
         assertThat(stored.outcomeType()).isEqualTo("REJECTED");
+    }
+
+    @Test
+    void lateSaleWithinGraceIsAggregatedNormally() {
+        // Stream time advances to 02:02:10; a sale from window [02:01, 02:02) still fits (end + 15s = 02:02:15).
+        validatedTopic.pipeInput("sale-g1", saleJson("evt-g1", "sale-g1", "store-scl-01", "2026-12-14T02:02:10Z"));
+        validatedTopic.pipeInput("sale-g2", saleJson("evt-g2", "sale-g2", "store-scl-01", "2026-12-14T02:01:55Z"));
+
+        assertThat(processedTopic.readValuesToList()).hasSize(2);
+        assertThat(dlqTopic.isEmpty()).isTrue();
+        List<SaleAggregatedEvent> aggregates = readAggregates();
+        assertThat(aggregates).anySatisfy(agg ->
+                assertThat(agg.windowStart()).isEqualTo(Instant.parse("2026-12-14T02:01:00Z")));
+    }
+
+    @Test
+    void lateSaleBeyondGraceIsProcessedButRoutedToDlqInsteadOfAggregate() {
+        // Stream time advances to 02:03:30; window [02:01, 02:02) closed at 02:02:15.
+        validatedTopic.pipeInput("sale-l1", saleJson("evt-l1", "sale-l1", "store-scl-01", "2026-12-14T02:03:30Z"));
+        validatedTopic.pipeInput("sale-l2", saleJson("evt-l2", "sale-l2", "store-scl-01", "2026-12-14T02:01:10Z"));
+
+        // The late sale is still a valid, PROCESSED sale (not confused with an invalid message).
+        List<String> processed = processedTopic.readValuesToList();
+        assertThat(processed).hasSize(2);
+        assertThat(processed).anySatisfy(json -> assertThat(json).contains("sale-l2"));
+        assertThat(rejectedTopic.isEmpty()).isTrue();
+
+        // ...but it is excluded from the window aggregate and reported in the DLQ with its reason.
+        List<SaleAggregatedEvent> aggregates = readAggregates();
+        assertThat(aggregates).hasSize(1);
+        assertThat(aggregates.get(0).windowStart()).isEqualTo(Instant.parse("2026-12-14T02:03:00Z"));
+
+        KeyValue<String, String> dlqRecord = dlqTopic.readKeyValue();
+        assertThat(dlqRecord.key).isEqualTo("store-scl-01");
+        SaleRawDlqEvent dlq = objectMapper.readValue(dlqRecord.value, SaleRawDlqEvent.class);
+        assertThat(dlq.eventId()).isEqualTo("evt-l2");
+        assertThat(dlq.saleId()).isEqualTo("sale-l2");
+        assertThat(dlq.sourceTopic()).isEqualTo("ventas-procesadas");
+        assertThat(dlq.rawPayload()).contains("sale-l2");
+        assertThat(dlq.errors()).singleElement().asString()
+                .startsWith(LateEventObserverProcessor.LATE_REASON)
+                .contains("grace=PT15S");
+        assertThat(dlqTopic.isEmpty()).isTrue();
+
+        assertThat(meterRegistry.get(LateEventObserverProcessor.LATE_COUNTER).tag("storeId", "store-scl-01")
+                .counter().count()).isEqualTo(1.0);
+    }
+
+    private String saleJson(String eventId, String saleId, String storeId, String eventTime) {
+        return objectMapper.writeValueAsString(new SaleValidatedEvent(
+                eventId,
+                saleId,
+                "corr-" + saleId,
+                storeId,
+                Instant.parse(eventTime),
+                Instant.parse(eventTime).plusSeconds(1),
+                List.of(new SaleValidatedItemEvent("p-001", "Teclado", 1, 45990))
+        ));
+    }
+
+    private List<SaleAggregatedEvent> readAggregates() {
+        return aggregatedTopic.readValuesToList().stream()
+                .map(json -> objectMapper.readValue(json, SaleAggregatedEvent.class))
+                .toList();
     }
 }

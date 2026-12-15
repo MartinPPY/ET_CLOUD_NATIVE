@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deploys the EC2 workloads of the project: monitoring, Kafka (ZooKeeper + broker 2), frontend and the
+// Deploys the EC2 workloads of the project: monitoring, Kafka (ZooKeeper + Kafka UI and brokers 1 and 2), frontend and the
 // telemetry agents. Usage: npm run deploy -- [--only=monitoring,kafka,frontend,agent] [--tls] [--dry-run]
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';

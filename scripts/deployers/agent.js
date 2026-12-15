@@ -2,7 +2,7 @@
 import { HOSTS } from '../lib/instances.js';
 import { inDir } from './shell.js';
 
-export const hosts = [HOSTS.zookeeper, HOSTS.broker2, HOSTS.monitoring];
+export const hosts = [HOSTS.zookeeper, HOSTS.broker1, HOSTS.broker2, HOSTS.monitoring];
 
 export async function envFiles(ctx) {
   const lokiUrl = `http://${ctx.instances.get(HOSTS.monitoring).privateIp}:3100/loki/api/v1/push`;

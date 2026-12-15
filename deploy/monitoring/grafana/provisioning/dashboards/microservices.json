@@ -1479,7 +1479,7 @@
     {
       "id": 27,
       "type": "row",
-      "title": "Logs",
+      "title": "Confiabilidad (reintentos, DLQ y eventos tardíos)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1492,6 +1492,196 @@
     {
       "id": 28,
       "type": "timeseries",
+      "title": "Eventos tardíos fuera de la gracia → ventas-raw-dlq",
+      "description": "Ventas PROCESSED cuyo eventTime llegó después de ventana + gracia (15 s): quedan fuera de ventas-agregadas y se informan en ventas-raw-dlq con LATE_EVENT_BEYOND_GRACE.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (storeId) (increase(sales_late_events_dropped_total{namespace=\"et-sales\"}[5m]))",
+          "legendFormat": "{{storeId}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Kafka Streams: registros descartados",
+      "description": "Debe quedar en 0: los eventos tardíos se desvían a la DLQ antes de la agregación.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 74,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (application) (rate(kafka_stream_task_dropped_records_total{namespace=\"et-sales\"}[5m]))",
+          "legendFormat": "{{application}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Outbox: intentos de publicación fallidos",
+      "description": "Venta reintenta con backoff exponencial (2 s → 5 min) sin abandonar el evento.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 74,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (topic) (increase(outbox_publish_failures_total{namespace=\"et-sales\"}[5m]))",
+          "legendFormat": "{{topic}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "row",
+      "title": "Logs",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 82,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
       "title": "Líneas por nivel",
       "datasource": {
         "type": "loki",
@@ -1499,7 +1689,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 74,
+        "y": 83,
         "w": 24,
         "h": 8
       },
@@ -1548,7 +1738,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 33,
       "type": "logs",
       "title": "Logs de los microservicios",
       "datasource": {
@@ -1557,7 +1747,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 82,
+        "y": 91,
         "w": 24,
         "h": 12
       },

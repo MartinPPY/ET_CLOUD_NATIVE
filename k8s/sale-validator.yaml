@@ -23,6 +23,15 @@ spec:
     spec:
       nodeSelector:
         workload: processing
+      # Scale-out demo: when the "processing" node group grows, extra replicas prefer
+      # the new node. Stateless consumer: up to 3 replicas (one per ventas-raw partition).
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: sale-validator
       containers:
         - name: sale-validator
           image: sale-validator

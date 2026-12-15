@@ -15,6 +15,7 @@ export async function envFiles(ctx) {
     dest: 'deploy/monitoring/.env',
     text: await ctx.renderExample('monitoring', {
       EC2_ZOOKEEPER_PRIVATE_IP: ip(HOSTS.zookeeper),
+      EC2_BROKER_1_PRIVATE_IP: ip(HOSTS.broker1),
       EC2_BROKER_2_PRIVATE_IP: ip(HOSTS.broker2),
       EC2_MONITORING_PRIVATE_IP: ip(HOSTS.monitoring),
       AWS_REGION: env.AWS_REGION,

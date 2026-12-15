@@ -10,6 +10,7 @@ module "network" {
 module "security" {
   source = "./modules/security"
 
+  kafka_broker_port        = var.kafka_broker_port
   monitoring_ingress_ports = var.monitoring_ingress_ports
   private_subnet_cidrs     = var.private_subnet_cidrs
   vpc_id                   = module.network.vpc_id
@@ -82,14 +83,20 @@ module "compute" {
   instance_type         = var.ec2_instance_type
   user_data             = file("${path.module}/resources/user_data.sh")
 
+  # Kafka layout: ZooKeeper + Kafka UI in the public subnet (Kafka UI is published
+  # through an Elastic IP and DNS); both brokers in private subnets, one per AZ.
   instances = {
     "ec2-zookeeper" = {
       associate_public_ip_address = true
       security_group_ids = [
-        module.security.kafka_security_group_id,
+        module.security.zookeeper_security_group_id,
         module.security.kafka_ui_security_group_id,
       ]
       subnet_id = local.public_subnet_ids[0]
+    }
+    "ec2-broker-1" = {
+      security_group_ids = [module.security.kafka_security_group_id]
+      subnet_id          = local.private_subnet_ids[0]
     }
     "ec2-broker-2" = {
       security_group_ids = [module.security.kafka_security_group_id]
@@ -186,9 +193,21 @@ module "eks" {
 
   # One node per workload: Administrador + Venta on "api", SaleValidator +
   # SaleProcessor on "processing". The k8s/ manifests select them by label.
+  # Each group can grow to eks_node_group_max_size nodes for the scale-out demo
+  # (new "api" nodes join the ALB target group through its ASG attachment).
   node_groups = {
-    api        = { subnet_index = 0 }
-    processing = { subnet_index = 1 }
+    api = {
+      subnet_indexes = [0]
+      desired_size   = 1
+      min_size       = 1
+      max_size       = var.eks_node_group_max_size
+    }
+    processing = {
+      subnet_indexes = [1]
+      desired_size   = 1
+      min_size       = 1
+      max_size       = var.eks_node_group_max_size
+    }
   }
 
   # Nodes pull images through the NAT gateway.

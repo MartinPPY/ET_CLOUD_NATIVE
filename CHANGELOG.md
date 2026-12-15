@@ -84,8 +84,28 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   accesibles dentro del cluster.
 - `SalesPage` carga tiendas en paralelo junto a las ventas procesadas para mostrar nombres legibles de tienda manteniendo el filtro estricto `PROCESSED`.
 - Documentación actualizada en `DEPLOY_EKS.md` (configuración automatizada de EC2 mediante `scripts/` en Node.js) y `README.md` (guía reproducible, diagrama de arquitectura actualizado y ADR-001 de separación entre `SaleValidator` y `SaleProcessor`).
+- Los dos brokers Kafka pasan a subredes privadas, uno por AZ (`ec2-broker-1` en `private-a` y `ec2-broker-2` en
+  `private-b`), con un único `deploy/broker` parametrizado por `KAFKA_BROKER_ID`. `ec2-zookeeper` queda en la
+  subred pública solo con ZooKeeper y Kafka UI (DNS + EIP), con el nuevo `sg-zookeeper`: el 2181 solo se abre a
+  `sg-kafka` y los puertos de métricas solo a `sg-monitoring`. Se actualizan el bootstrap de EKS, Prometheus,
+  dashboards y el script de despliegue.
+- Los node groups de EKS (`api` y `processing`) admiten scale-out: tamaño configurable por grupo
+  (`eks_node_group_max_size`, 2 por defecto), `desired_size` ignorado por Terraform tras el escalado manual y
+  `sale-validator` con `topologySpreadConstraints` por nodo. Guía de la demo en `DEPLOY_EKS.md` §7.1.
+- `SaleProcessor` usa `processing.guarantee=exactly_once_v2` (configurable con `KAFKA_STREAMS_PROCESSING_GUARANTEE`): el
+  store de deduplicación, las salidas y los offsets se confirman en una sola transacción. `Venta` consume con
+  `isolation.level=read_committed`.
 
 ### Fixed
+- El Outbox de `Venta` ya no abandona eventos: reintenta con backoff exponencial (2 s → 5 min, columna
+  `next_attempt_at`), sigue reintentando los `FAILED` y cuenta los fallos en `outbox.publish.failures`; antes una
+  caída de Kafka de unos 10 s dejaba la venta `PENDING` para siempre.
+- Los consumidores Kafka de `Venta` y `SaleValidator` reintentan con backoff exponencial (8 intentos, 1 s → 60 s) sin
+  confirmar el offset y, al agotarse o si el payload es inválido, envían el registro original a `ventas-raw-dlq` con
+  `sourceTopic` y el motivo (`RETRY_EXHAUSTED`); antes se descartaba tras los reintentos por defecto.
+- Las ventas cuyo `eventTime` llega después de la ventana + gracia ya no se descartan en silencio en `ventas-agregadas`:
+  se registran en log, en la métrica `sales.late.events.dropped` y en `ventas-raw-dlq` con el motivo
+  `LATE_EVENT_BEYOND_GRACE` (la venta sigue `PROCESSED`). Nuevos paneles de confiabilidad en Grafana.
 - Loki quedaba `unhealthy` y Grafana no arrancaba: la imagen de Loki 3.x no tiene shell, por lo que se quita su
   healthcheck y Grafana depende de `service_started`; el script de despliegue verifica `/ready` desde el host.
 

@@ -37,6 +37,9 @@ public class KafkaStreamsConfig {
         props.put(StreamsConfig.STATE_DIR_CONFIG, properties.getStateDir());
         props.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, properties.getCommitIntervalMs());
         props.put(StreamsConfig.STATESTORE_CACHE_MAX_BYTES_CONFIG, properties.getCacheMaxBytes());
+        // exactly_once_v2: dedup store + outputs + offsets are committed atomically (needs
+        // transaction.state.log.min.isr <= live brokers; set to 1 for the 2-broker cluster).
+        props.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, properties.getProcessingGuarantee());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         return new KafkaStreamsConfiguration(props);
     }

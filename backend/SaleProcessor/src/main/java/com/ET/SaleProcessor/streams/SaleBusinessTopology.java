@@ -8,6 +8,7 @@ import com.ET.SaleProcessor.event.SaleProcessedItemEvent;
 import com.ET.SaleProcessor.event.SaleValidatedEvent;
 import com.ET.SaleProcessor.event.StoreWindowAccumulator;
 import com.ET.SaleProcessor.service.SaleBusinessRulesService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +46,7 @@ public class SaleBusinessTopology {
     private final SaleBusinessRulesService businessRulesService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final MeterRegistry meterRegistry;
 
     public KStream<String, String> buildTopology(StreamsBuilder streamsBuilder) {
         StoreBuilder<KeyValueStore<String, String>> dedupStoreBuilder = Stores.keyValueStoreBuilder(
@@ -85,8 +87,33 @@ public class SaleBusinessTopology {
                 Produced.with(Serdes.String(), Serdes.String())
         );
 
-        processedStream
+        // Explicit repartition by storeId so that the late-event observer and the window aggregation share
+        // the same sub-topology (and therefore the same stream time). processValues/filter/mapValues keep
+        // the key, so groupByKey does not repartition again.
+        KStream<String, WindowedSale> observedStream = processedStream
                 .selectKey((saleId, payload) -> extractStoreId(payload), Named.as("key-by-store-id"))
+                .repartition(Repartitioned.with(Serdes.String(), Serdes.String()).withName("sales-by-store-id"))
+                .processValues(
+                        () -> new LateEventObserverProcessor(
+                                properties.getWindowSize(),
+                                properties.getWindowGrace(),
+                                properties.getTopics().getSalesProcessed(),
+                                objectMapper,
+                                meterRegistry,
+                                clock
+                        ),
+                        Named.as("observe-late-sales")
+                );
+
+        // Beyond the grace period: reported in the DLQ instead of being dropped silently.
+        observedStream
+                .filter((storeId, sale) -> sale.late(), Named.as("filter-late-sales"))
+                .mapValues(WindowedSale::payload, Named.as("map-late-sale-dlq"))
+                .to(properties.getTopics().getSalesRawDlq(), Produced.with(Serdes.String(), Serdes.String()));
+
+        observedStream
+                .filter((storeId, sale) -> !sale.late(), Named.as("filter-on-time-sales"))
+                .mapValues(WindowedSale::payload, Named.as("map-on-time-sale"))
                 .groupByKey(Grouped.with(Serdes.String(), Serdes.String()))
                 .windowedBy(TimeWindows.ofSizeAndGrace(properties.getWindowSize(), properties.getWindowGrace()))
                 .aggregate(

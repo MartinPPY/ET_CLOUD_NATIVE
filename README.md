@@ -20,7 +20,7 @@ flowchart TB
     subgraph AWS["AWS VPC (10.0.0.0/16 · us-east-1)"]
         subgraph PubA["Subred Pública (public-a)"]
             EC2Front["ec2-frontend<br/>Nginx + Certbot (:443) -> React SPA (:8080)"]
-            EC2ZK["ec2-zookeeper<br/>ZooKeeper + Kafka Broker 1 + Kafka UI (:443) + Alloy"]
+            EC2ZK["ec2-zookeeper<br/>ZooKeeper + Kafka UI (:443) + Alloy"]
             EC2Mon["ec2-monitoring<br/>Prometheus + Loki + Grafana (:443) + Alloy"]
         end
 
@@ -41,6 +41,10 @@ flowchart TB
             ObsEKS["Namespace monitoring<br/>Alloy DaemonSet + node-exporter + kube-state-metrics"]
         end
 
+        subgraph PrivA["Subred Privada (private-a)"]
+            EC2B1["ec2-broker-1<br/>Kafka Broker 1 + JMX + Alloy"]
+        end
+
         subgraph PrivB["Subred Privada (private-b)"]
             EC2B2["ec2-broker-2<br/>Kafka Broker 2 + JMX + Alloy"]
             RDS[("Amazon RDS PostgreSQL 16<br/>stores · products · sales · outbox_events")]
@@ -57,18 +61,21 @@ flowchart TB
     BFF -->|"HTTP interno (Sales.Read / Sales.Write)"| CRUD
     CRUD <-->|"JDBC (transacción PENDING + Outbox)"| RDS
 
-    CRUD -->|"1. ventas-raw"| EC2ZK
-    EC2ZK <-->|"Replicación cluster Kafka"| EC2B2
-    EC2ZK -->|"2. ventas-raw"| Val
-    Val -->|"3a. ventas-validadas"| EC2ZK
-    Val -->|"3b. ventas-raw-dlq / ventas-rechazadas"| EC2ZK
-    EC2ZK -->|"4. ventas-validadas"| Proc
-    Proc -->|"5a. ventas-procesadas / ventas-rechazadas"| EC2ZK
-    Proc -->|"5b. ventas-agregadas (ventanas eventTime)"| EC2ZK
-    EC2ZK -->|"6. ventas-procesadas / ventas-rechazadas"| CRUD
+    CRUD -->|"1. ventas-raw"| EC2B1
+    EC2B1 <-->|"Replicación cluster Kafka (RF=2)"| EC2B2
+    EC2B1 & EC2B2 -->|"Metadatos :2181"| EC2ZK
+    EC2ZK -.->|"Kafka UI / kafka-init :9092"| EC2B1
+    EC2B1 -->|"2. ventas-raw"| Val
+    Val -->|"3a. ventas-validadas"| EC2B1
+    Val -->|"3b. ventas-raw-dlq / ventas-rechazadas"| EC2B1
+    EC2B1 -->|"4. ventas-validadas"| Proc
+    Proc -->|"5a. ventas-procesadas / ventas-rechazadas"| EC2B1
+    Proc -->|"5b. ventas-agregadas (ventanas eventTime)"| EC2B1
+    EC2B1 -->|"6. ventas-procesadas / ventas-rechazadas"| CRUD
 
     ObsEKS -->|"Remote Write + Logs"| EC2Mon
     EC2ZK -.->|"JMX + Alloy"| EC2Mon
+    EC2B1 -.->|"JMX + Alloy"| EC2Mon
     EC2B2 -.->|"JMX + Alloy"| EC2Mon
 ```
 
@@ -81,10 +88,10 @@ flowchart TB
 | [`backend/Venta/`](backend/Venta/) | Spring Boot (Java 21), JPA, PostgreSQL 16 | MS CRUD: catálogo, registro `PENDING` + tabla `outbox_events`, publicador a `ventas-raw` y consumidor de resultados |
 | [`backend/SaleValidator/`](backend/SaleValidator/) | Spring Boot, Spring Kafka | Etapa 1: validación de esquema/campos/rangos, normalización y enrutamiento a `ventas-validadas` o `ventas-raw-dlq` + `ventas-rechazadas` |
 | [`backend/SaleProcessor/`](backend/SaleProcessor/) | Spring Boot, Kafka Streams, RocksDB | Etapa 2: deduplicación por `eventId`, reglas de negocio, cálculo de total (`ventas-procesadas`) y agregados por ventana (`ventas-agregadas`) |
-| [`terraform/`](terraform/) | Terraform ≥ 1.14 (AWS) | IaC: VPC, RDS, 4 EC2, EKS (2 node groups), ECR, ALB y API Gateway ([`terraform/README.md`](terraform/README.md)) |
+| [`terraform/`](terraform/) | Terraform ≥ 1.14 (AWS) | IaC: VPC, RDS, 5 EC2, EKS (2 node groups), ECR, ALB y API Gateway ([`terraform/README.md`](terraform/README.md)) |
 | [`k8s/`](k8s/) | Kubernetes / Kustomize | Manifiestos de los 4 microservicios y agentes de observabilidad (`k8s/monitoring`) |
-| [`deploy/`](deploy/) | Docker Compose, Nginx, Prometheus, Loki, Grafana, Alloy | Stacks de runtime para las 4 EC2 (`zookeeper`, `broker-2`, `frontend`, `monitoring`, `agent`) |
-| [`scripts/`](scripts/) | Node.js ≥ 22.4 (AWS SDK v3) | Despliegue automatizado de las 4 EC2 vía S3 + SSM Run Command + Nginx/Certbot ([`scripts/README.md`](scripts/README.md)) |
+| [`deploy/`](deploy/) | Docker Compose, Nginx, Prometheus, Loki, Grafana, Alloy | Stacks de runtime para las 5 EC2 (`zookeeper`, `broker` ×2, `frontend`, `monitoring`, `agent`) |
+| [`scripts/`](scripts/) | Node.js ≥ 22.4 (AWS SDK v3) | Despliegue automatizado de las 5 EC2 vía S3 + SSM Run Command + Nginx/Certbot ([`scripts/README.md`](scripts/README.md)) |
 
 ---
 

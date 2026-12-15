@@ -2,6 +2,11 @@
 # ventas-agregadas. Runs on the "processing" node. The local state store lives in an
 # emptyDir: Kafka Streams rebuilds it from its changelog topics after a restart, so no
 # EBS volume (which would outlive the cluster) is needed.
+# Idempotency scope: the dedup store (processed-event-ids-store) keeps every eventId ever processed
+# by this application.id, with no TTL, and runs with processing.guarantee=exactly_once_v2: the store
+# update, the outputs (ventas-procesadas / ventas-rechazadas / ventas-agregadas / ventas-raw-dlq) and
+# the consumed offsets are committed in one Kafka transaction. A resent eventId is skipped; a crash
+# mid-record aborts the transaction and the record is reprocessed from scratch.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

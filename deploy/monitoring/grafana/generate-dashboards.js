@@ -309,6 +309,10 @@ dashboards['microservices.json'] = dashboard('et-microservices', 'ET Sales · Mi
   ts('Registros enviados por productor', [[`sum by (application) (rate(kafka_producer_record_send_total{${appSel}}[5m]))`, '{{application}} enviados'], [`sum by (application) (rate(kafka_producer_record_error_total{${appSel}}[5m]))`, '{{application}} errores']], { unit: 'ops' }),
   ts('Kafka Streams: registros procesados (SaleProcessor)', [['sum by (application) (rate(kafka_stream_thread_process_total{namespace="et-sales"}[5m]))', '{{application}}']], { unit: 'ops' }),
   ts('Kafka Streams: latencia de proceso (SaleProcessor)', [['max by (application) (kafka_stream_thread_process_latency_avg{namespace="et-sales"})', '{{application}} promedio']], { unit: 'ms' }),
+  row('Confiabilidad (reintentos, DLQ y eventos tardíos)'),
+  ts('Eventos tardíos fuera de la gracia → ventas-raw-dlq', [['sum by (storeId) (increase(sales_late_events_dropped_total{namespace="et-sales"}[5m]))', '{{storeId}}']], { w: 8, description: 'Ventas PROCESSED cuyo eventTime llegó después de ventana + gracia (15 s): quedan fuera de ventas-agregadas y se informan en ventas-raw-dlq con LATE_EVENT_BEYOND_GRACE.' }),
+  ts('Kafka Streams: registros descartados', [['sum by (application) (rate(kafka_stream_task_dropped_records_total{namespace="et-sales"}[5m]))', '{{application}}']], { unit: 'ops', w: 8, description: 'Debe quedar en 0: los eventos tardíos se desvían a la DLQ antes de la agregación.' }),
+  ts('Outbox: intentos de publicación fallidos', [['sum by (topic) (increase(outbox_publish_failures_total{namespace="et-sales"}[5m]))', '{{topic}}']], { w: 8, description: 'Venta reintenta con backoff exponencial (2 s → 5 min) sin abandonar el evento.' }),
   row('Logs'),
   lokiTs('Líneas por nivel', [['sum by (level) (count_over_time({source="eks", namespace="et-sales", app=~"$app"}[1m]))', '{{level}}']], { w: 24 }),
   logs('Logs de los microservicios', '{source="eks", namespace="et-sales", app=~"$app"} |~ "$search"'),
@@ -322,7 +326,7 @@ dashboards['microservices.json'] = dashboard('et-microservices', 'ET Sales · Mi
 // 4. Kafka and ZooKeeper (EC2)
 // ---------------------------------------------------------------------------
 reset();
-dashboards['kafka.json'] = dashboard('et-kafka', 'ET Sales · Kafka y ZooKeeper', 'Brokers (ec2-zookeeper y ec2-broker-2) y ZooKeeper vía JMX exporter.', ['et-sales', 'kafka'], [
+dashboards['kafka.json'] = dashboard('et-kafka', 'ET Sales · Kafka y ZooKeeper', 'Brokers (ec2-broker-1 y ec2-broker-2, subredes privadas) y ZooKeeper (ec2-zookeeper) vía JMX exporter.', ['et-sales', 'kafka'], [
   row('Disponibilidad'),
   stat('Brokers UP (de 2)', 'sum(up{job="kafka-brokers"}) or vector(0)', { w: 4, thresholds: okIfAtLeast(2) }),
   stat('ZooKeeper UP', 'sum(up{job="zookeeper"}) or vector(0)', { w: 4, thresholds: okIfAtLeast(1) }),
@@ -361,7 +365,7 @@ dashboards['kafka.json'] = dashboard('et-kafka', 'ET Sales · Kafka y ZooKeeper'
     ['rate(org_apache_ZooKeeperService_StandaloneServer_port2181_PacketsSent[5m])', 'enviados'],
   ], { unit: 'pps', w: 8 }),
   row('Logs'),
-  logs('Logs de Kafka, ZooKeeper y Kafka UI', '{source="ec2", node=~"ec2-zookeeper|ec2-broker-2"}'),
+  logs('Logs de Kafka, ZooKeeper y Kafka UI', '{source="ec2", node=~"ec2-zookeeper|ec2-broker-1|ec2-broker-2"}'),
 ]);
 
 // ---------------------------------------------------------------------------
@@ -369,7 +373,7 @@ dashboards['kafka.json'] = dashboard('et-kafka', 'ET Sales · Kafka y ZooKeeper'
 // ---------------------------------------------------------------------------
 reset();
 const ec2 = 'job="node-exporter",node=~"$node"';
-dashboards['ec2-infra.json'] = dashboard('et-ec2-infra', 'ET Sales · Infraestructura EC2', 'ec2-zookeeper, ec2-broker-2 y ec2-monitoring (node-exporter, Alloy y logs de Docker).', ['et-sales', 'ec2'], [
+dashboards['ec2-infra.json'] = dashboard('et-ec2-infra', 'ET Sales · Infraestructura EC2', 'ec2-zookeeper, ec2-broker-1, ec2-broker-2 y ec2-monitoring (node-exporter, Alloy y logs de Docker).', ['et-sales', 'ec2'], [
   row('Estado actual'),
   stat('EC2 con node-exporter UP (de 3)', 'sum(up{job="node-exporter"}) or vector(0)', { w: 6, thresholds: okIfAtLeast(3) }),
   stat('CPU máxima %', `max(100 - avg by (node) (rate(node_cpu_seconds_total{${ec2},mode="idle"}[5m])) * 100)`, { w: 6, unit: 'percent', thresholds: pct(70, 90) }),

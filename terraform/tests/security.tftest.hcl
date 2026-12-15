@@ -16,11 +16,48 @@ run "security_groups" {
   assert {
     condition = (
       aws_security_group.kafka.tags.Name == "sg-kafka" &&
+      aws_security_group.zookeeper.tags.Name == "sg-zookeeper" &&
       aws_security_group.kafka_ui.tags.Name == "sg-kafka-ui" &&
       aws_security_group.monitoring.tags.Name == "sg-monitoring" &&
       aws_security_group.frontend.tags.Name == "sg-frontend"
     )
-    error_message = "The groups must be named sg-kafka, sg-kafka-ui, sg-monitoring and sg-frontend."
+    error_message = "The groups must be named sg-kafka, sg-zookeeper, sg-kafka-ui, sg-monitoring and sg-frontend."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.security_group_id == aws_security_group.zookeeper.id &&
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.referenced_security_group_id == aws_security_group.kafka.id &&
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.ip_protocol == "tcp" &&
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.from_port == 2181 &&
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.to_port == 2181
+    )
+    error_message = "ZooKeeper (2181) must be reachable only from the brokers."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.security_group_id == aws_security_group.kafka.id &&
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.referenced_security_group_id == aws_security_group.zookeeper.id &&
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.ip_protocol == "tcp" &&
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.from_port == 9092 &&
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.to_port == 9092
+    )
+    error_message = "Kafka UI on the ZooKeeper host must reach the brokers only on 9092."
+  }
+
+  assert {
+    condition = alltrue([
+      for rule in aws_vpc_security_group_ingress_rule.zookeeper_from_monitoring :
+      rule.security_group_id == aws_security_group.zookeeper.id &&
+      rule.referenced_security_group_id == aws_security_group.monitoring.id &&
+      rule.ip_protocol == "tcp"
+      ]) && length(aws_vpc_security_group_ingress_rule.monitoring_from_zookeeper) == length(var.monitoring_ingress_ports) && alltrue([
+      for rule in aws_vpc_security_group_ingress_rule.monitoring_from_zookeeper :
+      rule.security_group_id == aws_security_group.monitoring.id &&
+      rule.referenced_security_group_id == aws_security_group.zookeeper.id
+    ])
+    error_message = "The ZooKeeper host must be scraped by and push telemetry to the monitoring host."
   }
 
   assert {
@@ -47,6 +84,9 @@ run "security_groups" {
     condition = (
       aws_vpc_security_group_ingress_rule.kafka_from_kafka.cidr_ipv4 == null &&
       aws_vpc_security_group_ingress_rule.kafka_from_monitoring.cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.kafka_from_zookeeper.cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.zookeeper_from_kafka.cidr_ipv4 == null &&
+      alltrue([for rule in aws_vpc_security_group_ingress_rule.zookeeper_from_monitoring : rule.cidr_ipv4 == null]) &&
       alltrue([for rule in aws_vpc_security_group_ingress_rule.monitoring_from_kafka : rule.cidr_ipv4 == null]) &&
       alltrue([for rule in aws_vpc_security_group_ingress_rule.rds_from_private_subnets : contains(var.private_subnet_cidrs, rule.cidr_ipv4)])
     )

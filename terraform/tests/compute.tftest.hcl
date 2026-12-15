@@ -88,21 +88,22 @@ run "hosts" {
   command = apply
 
   assert {
-    condition     = toset(keys(module.compute.instances)) == toset(["ec2-zookeeper", "ec2-broker-2", "ec2-monitoring", "ec2-frontend"])
-    error_message = "Expected the four requested instances."
+    condition     = toset(keys(module.compute.instances)) == toset(["ec2-zookeeper", "ec2-broker-1", "ec2-broker-2", "ec2-monitoring", "ec2-frontend"])
+    error_message = "Expected the five requested instances."
   }
 
   assert {
     condition = (
       toset(module.compute.instances["ec2-zookeeper"].security_group_ids) == toset([
-        module.security.kafka_security_group_id,
+        module.security.zookeeper_security_group_id,
         module.security.kafka_ui_security_group_id,
       ]) &&
-      toset(module.compute.instances["ec2-broker-2"].security_group_ids) == toset([
-        module.security.kafka_security_group_id,
+      alltrue([
+        for name in ["ec2-broker-1", "ec2-broker-2"] :
+        toset(module.compute.instances[name].security_group_ids) == toset([module.security.kafka_security_group_id])
       ])
     )
-    error_message = "ec2-zookeeper must use sg-kafka + sg-kafka-ui, while ec2-broker-2 uses only sg-kafka."
+    error_message = "ec2-zookeeper must use sg-zookeeper + sg-kafka-ui, while both brokers use only sg-kafka."
   }
 
   assert {
@@ -116,11 +117,17 @@ run "hosts" {
   }
 
   assert {
-    condition = (
-      contains(values(module.network.private_subnet_ids), module.compute.instances["ec2-broker-2"].subnet_id) &&
-      !module.compute.instances["ec2-broker-2"].associate_public_ip_address
-    )
-    error_message = "ec2-broker-2 must live in a private subnet without a public IP."
+    condition = alltrue([
+      for name in ["ec2-broker-1", "ec2-broker-2"] :
+      contains(values(module.network.private_subnet_ids), module.compute.instances[name].subnet_id) &&
+      !module.compute.instances[name].associate_public_ip_address
+    ])
+    error_message = "Both brokers must live in private subnets without a public IP."
+  }
+
+  assert {
+    condition     = module.compute.instances["ec2-broker-1"].subnet_id != module.compute.instances["ec2-broker-2"].subnet_id
+    error_message = "The brokers must be spread across both private subnets (one per availability zone)."
   }
 
   assert {

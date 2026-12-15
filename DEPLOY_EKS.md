@@ -72,7 +72,7 @@ Guarda a mano ambos resultados: los usarás como `<ecr-registry>` y `<cluster-na
 
 ## 2. Configuración de las EC2 con scripts de Node.js
 
-Las cuatro instancias EC2 (`ec2-zookeeper`, `ec2-broker-2`, `ec2-frontend` y `ec2-monitoring`) se configuran de forma
+Las cinco instancias EC2 (`ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2`, `ec2-frontend` y `ec2-monitoring`) se configuran de forma
 automatizada mediante el script en Node.js de [`scripts/`](scripts/README.md) usando S3 (URLs prefirmadas) y AWS SSM
 Run Command, sin necesidad de abrir sesiones manuales ni clonar el repositorio en las instancias.
 
@@ -81,9 +81,9 @@ El script cubre los cuatro *targets*:
 | Target | Instancias EC2 | Qué despliega |
 |---|---|---|
 | `monitoring` | `ec2-monitoring` | Prometheus, Loki y Grafana (`deploy/monitoring`) + Nginx/Certbot |
-| `kafka` | `ec2-zookeeper`, `ec2-broker-2` | ZooKeeper, Broker 1, Kafka UI, Broker 2, JMX exporter y creación de los 6 topics (`kafka-init`) + Nginx/Certbot |
+| `kafka` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2` | ZooKeeper y Kafka UI (subred pública), Broker 1 y Broker 2 (`deploy/broker`, subredes privadas), JMX exporter y creación de los 6 topics (`kafka-init`) + Nginx/Certbot |
 | `frontend` | `ec2-frontend` | Build y arranque de la SPA React en contenedor (`deploy/frontend`, con inyección de `VITE_*` en `/config.js`) + Nginx/Certbot |
-| `agent` | `ec2-zookeeper`, `ec2-broker-2`, `ec2-monitoring` | Grafana Alloy + node-exporter (`deploy/agent`), ejecutado al final tras `monitoring` |
+| `agent` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2`, `ec2-monitoring` | Grafana Alloy + node-exporter (`deploy/agent`), ejecutado al final tras `monitoring` |
 
 1. Obtén la URL del API Gateway y las IPs públicas de las instancias expuestas para crear/verificar los registros DNS
    `A` (necesarios si despliegas con TLS activado):
@@ -215,7 +215,7 @@ kubectl get pods -n et-sales -o wide
 ## 6. Agentes de observabilidad en EKS
 
 El stack central de observabilidad (Prometheus, Loki y Grafana en `ec2-monitoring`) y los agentes de las EC2
-(`deploy/agent` en `ec2-zookeeper`, `ec2-broker-2` y `ec2-monitoring`) ya quedaron desplegados en el paso 2 mediante
+(`deploy/agent` en `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2` y `ec2-monitoring`) ya quedaron desplegados en el paso 2 mediante
 `scripts/`. En EKS falta desplegar el DaemonSet de Alloy (`k8s/monitoring`), que envía métricas de kubelet/cAdvisor,
 node-exporter, kube-state-metrics y los microservicios (`/actuator/prometheus`) por *remote write* hacia Prometheus, y
 los logs de los pods hacia Loki. Grafana además consulta CloudWatch (RDS, ALB, API Gateway, NAT y EC2) con las
@@ -289,6 +289,61 @@ terraform -chdir=terraform output -raw grafana_url
 - **Frontend**: login con Entra ID.
 - **Kafka UI** (`https://kafka.martin-romero.cl`): login con usuario y contraseña, muestra el cluster `et-aws`.
 - **Grafana** (`https://monitoring.martin-romero.cl`): login con usuario y contraseña.
+
+## 7.1 Demo de scale-out (node group `processing`)
+
+Cada node group arranca con 1 nodo y admite hasta `eks_node_group_max_size` (2 por defecto). Terraform ignora los
+cambios de `desired_size`, así que el escalado manual no se revierte en el próximo `apply`. Con 5 EC2 + 2 nodos, el
+nodo extra deja 8 instancias, dentro del límite de AWS Academy.
+
+Estado inicial:
+
+```bash
+kubectl get nodes -L workload,topology.kubernetes.io/zone
+kubectl -n et-sales get pods -o wide
+```
+
+Agrega un nodo al grupo `processing`:
+
+```bash
+aws eks update-nodegroup-config --cluster-name et-sales-eks --nodegroup-name et-sales-eks-processing --scaling-config minSize=1,maxSize=2,desiredSize=2
+kubectl get nodes -L workload,topology.kubernetes.io/zone -w
+```
+
+Tarda unos 2–3 minutos. Cómo hace bootstrap el nodo:
+
+1. EKS sube el `desiredCapacity` del Auto Scaling group del node group administrado.
+2. El ASG lanza una EC2 con la AMI AL2023 optimizada para EKS y el launch template que genera EKS. Ese template
+   inyecta el `NodeConfig` de `nodeadm`: endpoint, CA y nombre del cluster.
+3. `nodeadm` configura y arranca kubelet, que se registra en el API server con `LabRole` (mapeado en el access entry
+   del node group).
+4. El DaemonSet `aws-node` (VPC CNI) le asigna IPs de la subred privada, y `kube-proxy` y el DaemonSet de Alloy
+   (`k8s/monitoring`) se programan solos.
+5. El nodo pasa a `Ready` con el label `workload=processing`.
+
+Redistribuye la capacidad. Kubernetes no mueve los pods que ya corren; hay que agregar réplicas:
+
+```bash
+kubectl -n et-sales scale deploy sale-validator --replicas=2
+kubectl -n et-sales get pods -o wide -l app=sale-validator
+```
+
+La `topologySpreadConstraint` de `k8s/sale-validator.yaml` deja la 2.ª réplica en el nodo nuevo. En Kafka UI
+(*Consumers* → `sales-validator`) las 3 particiones de `ventas-raw` quedan repartidas entre 2 miembros.
+
+Límites a declarar en la demo:
+- `sale-validator` escala hasta 3 réplicas, una por partición.
+- `sale-processor` se mantiene en 1 réplica (estrategia `Recreate`): su store de deduplicación vive en el pod
+  (RocksDB + changelog).
+- No hay Cluster Autoscaler ni HPA: AWS Academy no permite crear el rol IAM/IRSA que requiere.
+- Si escalas el grupo `api`, el nodo nuevo entra solo al target group del ALB, porque el ASG está enlazado a él.
+
+Vuelve al estado inicial:
+
+```bash
+kubectl -n et-sales scale deploy sale-validator --replicas=1
+aws eks update-nodegroup-config --cluster-name et-sales-eks --nodegroup-name et-sales-eks-processing --scaling-config minSize=1,maxSize=2,desiredSize=1
+```
 
 ## 8. Destrucción completa
 
