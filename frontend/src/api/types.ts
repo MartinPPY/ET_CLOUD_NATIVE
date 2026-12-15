@@ -28,6 +28,8 @@ export interface CreateSaleItem {
 export interface CreateSaleRequest {
   storeId: string
   items: CreateSaleItem[]
+  /** Optional ISO-8601 UTC timestamp used to simulate late sales (ventas tardías). */
+  eventTime?: string
 }
 
 /** Response of POST /sales: the sale is only accepted (PENDING), not processed yet. */
