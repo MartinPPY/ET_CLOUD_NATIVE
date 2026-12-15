@@ -1,0 +1,66 @@
+# EC2 targets are pulled; the EKS cluster (nodes, pods, kube-state-metrics and microservices)
+# arrives through remote write from Alloy with the label cluster="et-sales-eks".
+# The label "node" matches the NODE_NAME used by Alloy in the logs (deploy/agent).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: aws-academy
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          node: ec2-monitoring
+
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+        labels:
+          node: ec2-monitoring
+
+  # JMX Prometheus javaagent of every broker (port 9404, deploy/jmx/kafka.yml).
+  - job_name: kafka-brokers
+    static_configs:
+      - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:9404"]
+        labels:
+          node: ec2-zookeeper
+          broker: kafka-broker-1
+      - targets: ["${EC2_BROKER_2_PRIVATE_IP}:9404"]
+        labels:
+          node: ec2-broker-2
+          broker: kafka-broker-2
+
+  # JMX Prometheus javaagent of ZooKeeper (port 9405, deploy/jmx/zookeeper.yml).
+  - job_name: zookeeper
+    static_configs:
+      - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:9405"]
+        labels:
+          node: ec2-zookeeper
+
+  # node-exporter of every EC2 (port 9100, deploy/agent): CPU, RAM, disk and network.
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:9100"]
+        labels:
+          node: ec2-zookeeper
+      - targets: ["${EC2_BROKER_2_PRIVATE_IP}:9100"]
+        labels:
+          node: ec2-broker-2
+      - targets: ["${EC2_MONITORING_PRIVATE_IP}:9100"]
+        labels:
+          node: ec2-monitoring
+
+  # Alloy self-metrics of every EC2 (port 12345, deploy/agent).
+  - job_name: alloy-ec2
+    static_configs:
+      - targets: ["${EC2_ZOOKEEPER_PRIVATE_IP}:12345"]
+        labels:
+          node: ec2-zookeeper
+      - targets: ["${EC2_BROKER_2_PRIVATE_IP}:12345"]
+        labels:
+          node: ec2-broker-2
+      - targets: ["${EC2_MONITORING_PRIVATE_IP}:12345"]
+        labels:
+          node: ec2-monitoring
