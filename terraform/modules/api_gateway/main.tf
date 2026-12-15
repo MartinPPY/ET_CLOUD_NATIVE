@@ -5,6 +5,8 @@ locals {
   bff_integration_uri      = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/{proxy}"
   kafka_ui_integration_uri = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/kafka-ui/{proxy}"
   kafka_ui_root_uri        = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/kafka-ui"
+  grafana_integration_uri  = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/grafana/{proxy}"
+  grafana_root_uri         = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/grafana"
 }
 
 resource "aws_apigatewayv2_api" "main" {
@@ -128,6 +130,35 @@ resource "aws_apigatewayv2_route" "kafka_ui" {
   api_id             = aws_apigatewayv2_api.main.id
   route_key          = each.value.key
   target             = "integrations/${each.value.integration}"
+  authorization_type = "NONE"
+}
+
+resource "aws_apigatewayv2_integration" "grafana" {
+  for_each = {
+    root  = local.grafana_root_uri
+    proxy = local.grafana_integration_uri
+  }
+
+  api_id                 = aws_apigatewayv2_api.main.id
+  integration_type       = "HTTP_PROXY"
+  integration_method     = "ANY"
+  integration_uri        = each.value
+  connection_type        = var.use_vpc_link ? "VPC_LINK" : "INTERNET"
+  connection_id          = var.use_vpc_link ? aws_apigatewayv2_vpc_link.main[0].id : null
+  payload_format_version = "1.0"
+  timeout_milliseconds   = 29000
+}
+
+# Grafana: like Kafka UI, it runs its own OAuth2 login against Entra ID.
+resource "aws_apigatewayv2_route" "grafana" {
+  for_each = {
+    root  = "ANY /grafana"
+    proxy = "ANY /grafana/{proxy+}"
+  }
+
+  api_id             = aws_apigatewayv2_api.main.id
+  route_key          = each.value
+  target             = "integrations/${aws_apigatewayv2_integration.grafana[each.key].id}"
   authorization_type = "NONE"
 }
 

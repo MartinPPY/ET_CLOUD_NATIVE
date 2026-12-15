@@ -129,3 +129,16 @@ resource "aws_vpc_security_group_ingress_rule" "kafka_from_nodes" {
   from_port                    = var.kafka_broker_port
   to_port                      = var.kafka_broker_port
 }
+
+# Telemetry agents (Alloy) push metrics (Prometheus remote write) and logs
+# (Loki) from the cluster to ec2-monitoring.
+resource "aws_vpc_security_group_ingress_rule" "monitoring_from_nodes" {
+  for_each = var.monitoring_ingress_ports
+
+  security_group_id            = var.monitoring_security_group_id
+  description                  = "Telemetry pushed by the EKS nodes (${each.key})"
+  referenced_security_group_id = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+}

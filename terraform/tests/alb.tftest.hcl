@@ -19,16 +19,18 @@ mock_provider "aws" {
 }
 
 variables {
-  bff_autoscaling_group_name = "eks-api-asg"
-  bff_node_port              = 30080
-  kafka_security_group_id    = "sg-kafka"
-  kafka_ui_instance_id       = "i-zookeeper"
-  kafka_ui_port              = 8080
-  name_prefix                = "et-sales"
-  subnet_ids                 = ["subnet-a", "subnet-b"]
-  vpc_cidr                   = "10.0.0.0/16"
-  vpc_id                     = "vpc-test"
-  vpc_link_security_group_id = "sg-vpc-link"
+  bff_autoscaling_group_name   = "eks-api-asg"
+  bff_node_port                = 30080
+  kafka_security_group_id      = "sg-kafka"
+  kafka_ui_instance_id         = "i-zookeeper"
+  grafana_instance_id          = "i-monitoring"
+  kafka_ui_port                = 8080
+  monitoring_security_group_id = "sg-monitoring"
+  name_prefix                  = "et-sales"
+  subnet_ids                   = ["subnet-a", "subnet-b"]
+  vpc_cidr                     = "10.0.0.0/16"
+  vpc_id                       = "vpc-test"
+  vpc_link_security_group_id   = "sg-vpc-link"
 }
 
 run "internal_alb" {
@@ -73,6 +75,18 @@ run "internal_alb" {
       aws_vpc_security_group_ingress_rule.kafka_ui_from_alb.to_port == var.kafka_ui_port
     )
     error_message = "The Kafka group must accept only the Kafka UI port from the ALB."
+  }
+
+  assert {
+    condition = (
+      toset(one(one(aws_lb_listener_rule.grafana.condition).path_pattern).values) == toset(["/grafana", "/grafana/*"]) &&
+      aws_lb_target_group_attachment.grafana.target_id == var.grafana_instance_id &&
+      aws_lb_target_group.grafana.port == var.grafana_port &&
+      aws_vpc_security_group_ingress_rule.grafana_from_alb.security_group_id == var.monitoring_security_group_id &&
+      aws_vpc_security_group_ingress_rule.grafana_from_alb.referenced_security_group_id == aws_security_group.alb.id &&
+      aws_vpc_security_group_ingress_rule.grafana_from_alb.from_port == var.grafana_port
+    )
+    error_message = "/grafana must be routed to Grafana on ec2-monitoring, reachable only from the ALB."
   }
 }
 

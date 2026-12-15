@@ -47,6 +47,15 @@ run "jwt_and_vpc_link" {
 
   assert {
     condition = (
+      toset([for route in aws_apigatewayv2_route.grafana : route.route_key]) == toset(["ANY /grafana", "ANY /grafana/{proxy+}"]) &&
+      alltrue([for route in aws_apigatewayv2_route.grafana : route.authorization_type == "NONE"]) &&
+      alltrue([for integration in aws_apigatewayv2_integration.grafana : integration.connection_type == "VPC_LINK"])
+    )
+    error_message = "Grafana routes must reach the ALB through the VPC link and skip the JWT authorizer."
+  }
+
+  assert {
+    condition = (
       aws_apigatewayv2_integration.bff.connection_type == "VPC_LINK" &&
       aws_apigatewayv2_integration.bff.connection_id == aws_apigatewayv2_vpc_link.main[0].id &&
       aws_apigatewayv2_integration.bff.integration_uri == var.alb_listener_arn

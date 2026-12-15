@@ -87,3 +87,13 @@ output "db_username" {
   description = "Master username of the database (the password is never output)"
   value       = var.db_username
 }
+
+output "grafana_url" {
+  description = "Grafana behind the API Gateway (Entra ID login)"
+  value       = "${module.api_gateway.api_endpoint}/grafana"
+}
+
+output "monitoring_private_ip" {
+  description = "Private IP of ec2-monitoring (Prometheus remote write and Loki endpoint of the agents)"
+  value       = module.compute.instances["ec2-monitoring"].private_ip
+}

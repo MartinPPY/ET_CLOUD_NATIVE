@@ -8,15 +8,17 @@ override_resource {
 }
 
 variables {
-  alb_security_group_id   = "sg-alb"
-  bff_node_port           = 30080
-  cluster_name            = "et-sales-eks"
-  instance_type           = "t3.medium"
-  kafka_broker_port       = 9092
-  kafka_security_group_id = "sg-kafka"
-  rds_security_group_id   = "sg-rds"
-  role_arn                = "arn:aws:iam::123456789012:role/LabRole"
-  subnet_ids              = ["subnet-a", "subnet-b"]
+  alb_security_group_id        = "sg-alb"
+  bff_node_port                = 30080
+  cluster_name                 = "et-sales-eks"
+  instance_type                = "t3.medium"
+  kafka_broker_port            = 9092
+  kafka_security_group_id      = "sg-kafka"
+  monitoring_security_group_id = "sg-monitoring"
+  monitoring_ingress_ports     = { loki = 3100, prometheus_rw = 9090 }
+  rds_security_group_id        = "sg-rds"
+  role_arn                     = "arn:aws:iam::123456789012:role/LabRole"
+  subnet_ids                   = ["subnet-a", "subnet-b"]
 
   node_groups = {
     api        = { subnet_index = 0 }
@@ -73,5 +75,15 @@ run "cluster" {
       aws_vpc_security_group_ingress_rule.nodes_from_alb.to_port == var.bff_node_port
     )
     error_message = "The nodes must reach PostgreSQL and Kafka, and only the ALB may reach the BFF NodePort."
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_vpc_security_group_ingress_rule.monitoring_from_nodes)) == toset(["loki", "prometheus_rw"]) &&
+      alltrue([for key, rule in aws_vpc_security_group_ingress_rule.monitoring_from_nodes :
+        rule.security_group_id == var.monitoring_security_group_id && rule.from_port == var.monitoring_ingress_ports[key]
+      ])
+    )
+    error_message = "The nodes must push telemetry to the monitoring host only on the monitoring ports."
   }
 }

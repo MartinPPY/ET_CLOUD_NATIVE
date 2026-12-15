@@ -51,7 +51,7 @@ variable "ec2_instance_type" {
 }
 
 variable "monitoring_ingress_ports" {
-  description = "TCP ports of the monitoring host that the Kafka and ZooKeeper hosts push telemetry to, keyed by purpose"
+  description = "TCP ports of the monitoring host that the Kafka hosts and the EKS nodes push telemetry to, keyed by purpose"
   type        = map(number)
   default = {
     loki          = 3100
@@ -176,4 +176,10 @@ variable "extra_cors_origins" {
   description = "Additional browser origins allowed by the API besides the CloudFront URL (for example http://localhost:5173)"
   type        = list(string)
   default     = []
+}
+
+variable "grafana_port" {
+  description = "TCP port of Grafana on ec2-monitoring; must match GRAFANA_PORT in deploy/monitoring/.env"
+  type        = number
+  default     = 3000
 }

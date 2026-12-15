@@ -8,6 +8,17 @@ variable "bff_node_port" {
   type        = number
 }
 
+variable "grafana_instance_id" {
+  description = "Instance that runs Grafana (ec2-monitoring)"
+  type        = string
+}
+
+variable "grafana_port" {
+  description = "TCP port of Grafana on its instance"
+  type        = number
+  default     = 3000
+}
+
 variable "internal" {
   description = "Whether the ALB is internal (reached through the API Gateway VPC link)"
   type        = bool
@@ -27,6 +38,11 @@ variable "kafka_ui_instance_id" {
 variable "kafka_ui_port" {
   description = "TCP port of Kafka UI on its instance"
   type        = number
+}
+
+variable "monitoring_security_group_id" {
+  description = "Security group of the monitoring host, which accepts the Grafana port from the ALB"
+  type        = string
 }
 
 variable "name_prefix" {

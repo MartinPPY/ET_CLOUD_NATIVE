@@ -34,6 +34,17 @@ variable "kubernetes_version" {
   default     = null
 }
 
+variable "monitoring_ingress_ports" {
+  description = "TCP ports of the monitoring host that the telemetry agents of the nodes push to, keyed by purpose"
+  type        = map(number)
+  default     = {}
+}
+
+variable "monitoring_security_group_id" {
+  description = "Security group of the monitoring host (Prometheus remote write and Loki)"
+  type        = string
+}
+
 variable "node_groups" {
   description = "Node groups keyed by workload label, each with the index of the subnet it runs in"
   type = map(object({

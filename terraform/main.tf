@@ -107,16 +107,18 @@ module "ecr" {
 module "eks" {
   source = "./modules/eks"
 
-  alb_security_group_id   = module.alb.security_group_id
-  bff_node_port           = var.bff_node_port
-  cluster_name            = "${var.project_name}-eks"
-  instance_type           = var.eks_node_instance_type
-  kafka_broker_port       = var.kafka_broker_port
-  kafka_security_group_id = module.security.kafka_security_group_id
-  kubernetes_version      = var.eks_version
-  rds_security_group_id   = module.security.rds_security_group_id
-  role_arn                = data.aws_iam_role.lab.arn
-  subnet_ids              = local.private_subnet_ids
+  alb_security_group_id        = module.alb.security_group_id
+  bff_node_port                = var.bff_node_port
+  cluster_name                 = "${var.project_name}-eks"
+  instance_type                = var.eks_node_instance_type
+  kafka_broker_port            = var.kafka_broker_port
+  kafka_security_group_id      = module.security.kafka_security_group_id
+  kubernetes_version           = var.eks_version
+  monitoring_ingress_ports     = var.monitoring_ingress_ports
+  monitoring_security_group_id = module.security.monitoring_security_group_id
+  rds_security_group_id        = module.security.rds_security_group_id
+  role_arn                     = data.aws_iam_role.lab.arn
+  subnet_ids                   = local.private_subnet_ids
 
   # One node per workload: Administrador + Venta on "api", SaleValidator +
   # SaleProcessor on "processing". The k8s/ manifests select them by label.
@@ -139,17 +141,20 @@ module "frontend" {
 module "alb" {
   source = "./modules/alb"
 
-  bff_autoscaling_group_name = module.eks.node_group_autoscaling_groups["api"]
-  bff_node_port              = var.bff_node_port
-  internal                   = var.alb_internal
-  kafka_security_group_id    = module.security.kafka_security_group_id
-  kafka_ui_instance_id       = module.compute.instances["ec2-zookeeper"].id
-  kafka_ui_port              = var.kafka_ui_port
-  name_prefix                = var.project_name
-  subnet_ids                 = var.alb_internal ? local.private_subnet_ids : local.public_subnet_ids
-  vpc_cidr                   = var.vpc_cidr
-  vpc_id                     = module.network.vpc_id
-  vpc_link_security_group_id = module.api_gateway.vpc_link_security_group_id
+  bff_autoscaling_group_name   = module.eks.node_group_autoscaling_groups["api"]
+  bff_node_port                = var.bff_node_port
+  grafana_instance_id          = module.compute.instances["ec2-monitoring"].id
+  grafana_port                 = var.grafana_port
+  internal                     = var.alb_internal
+  kafka_security_group_id      = module.security.kafka_security_group_id
+  kafka_ui_instance_id         = module.compute.instances["ec2-zookeeper"].id
+  kafka_ui_port                = var.kafka_ui_port
+  monitoring_security_group_id = module.security.monitoring_security_group_id
+  name_prefix                  = var.project_name
+  subnet_ids                   = var.alb_internal ? local.private_subnet_ids : local.public_subnet_ids
+  vpc_cidr                     = var.vpc_cidr
+  vpc_id                       = module.network.vpc_id
+  vpc_link_security_group_id   = module.api_gateway.vpc_link_security_group_id
 }
 
 module "api_gateway" {
