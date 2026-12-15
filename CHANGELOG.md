@@ -67,6 +67,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - Script de despliegue automático de las EC2 (`scripts/`, Node.js con ES Modules y AWS SDK v3): sube `deploy/` y
   `frontend/` al bucket S3 `actividad-devops` y, por SSM, despliega monitoreo, Kafka (ZooKeeper + broker 2 y topics),
   el frontend y los agentes de telemetría, con Nginx y certificados de Certbot por defecto (`--no-tls` para omitirlos).
+- Generador de ventas de prueba (`deploy/broker/generate-sales.py`, Python 3 sin dependencias) que se ejecuta en un
+  broker y publica en `ventas-raw` cada 3 segundos ventas válidas, tardías (dentro y fuera del período de gracia) e
+  inválidas, para demostrar validación, DLQ, agregación por ventana y eventos fuera de orden.
 
 ### Changed
 - Contrato Outbox de `backend/Venta` (`SaleRawEvent` y `OutboxPublisherService`) ampliado de forma compatible hacia atrás con `eventId` y cabecera Kafka `X-Event-Id`.

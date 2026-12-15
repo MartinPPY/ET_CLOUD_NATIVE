@@ -159,3 +159,48 @@ configuración (`--describe`): cada partición debe tener `Replicas: 1,2` e `Isr
 exit
 ```
 Cierra la sesión en `ec2-zookeeper`.
+
+## 5. Generar ventas de prueba desde un broker (opcional)
+
+`deploy/broker/generate-sales.py` publica una venta en `ventas-raw` cada 3 segundos y rota entre tres tipos:
+
+| Tipo | `eventTime` | Resultado esperado |
+|---|---|---|
+| Válida | ahora | `ventas-validadas` → `ventas-procesadas` y agregado en `ventas-agregadas` |
+| Tardía dentro de la gracia | ahora − 10 s | Igual que una válida: entra en su ventana (gracia de 15 s) |
+| Tardía fuera de la gracia | ahora − 120 s | `ventas-procesadas`, pero queda fuera del agregado y va a `ventas-raw-dlq` como `LATE_EVENT_BEYOND_GRACE` |
+| Inválida | rota entre: sin `storeId`, cantidad 0, precio negativo, sin ítems, `eventTime` 1 h en el futuro y JSON mal formado | `ventas-raw-dlq` + `ventas-rechazadas` (etapa `VALIDATION`) |
+
+Solo usa la biblioteca estándar de Python 3, que ya viene en Debian 13. Publica con el `kafka-console-producer` del
+contenedor del broker, así que no hay que instalar nada. Cada venta usa como clave su `saleId` (`gen-<uuid>`), igual
+que el Outbox.
+
+> Estas ventas no existen en PostgreSQL: el MS CRUD registra `unknown saleId` y las ignora, así que **no aparecen en el
+> panel del frontend**. Sirven para ejercitar el pipeline de Kafka (validación, DLQ, agregación, eventos tardíos, lag).
+> Para ver ventas en el panel hay que comprar desde el frontend.
+
+```powershell
+aws ssm start-session --target <ID_EC2_BROKER_N>
+```
+Abre una sesión en `ec2-broker-1` o `ec2-broker-2`.
+
+```bash
+cd ~/et/deploy/broker && git pull
+```
+Entra a la carpeta del broker y trae la última versión del script. Si el host se desplegó con `scripts/`, la carpeta
+es `/opt/et/deploy/broker`.
+
+```bash
+sudo python3 generate-sales.py
+```
+Publica una venta cada 3 s en el orden válida → tardía → inválida hasta que lo detengas con `Ctrl+C`; al salir
+muestra cuántas envió de cada tipo. El contenedor del broker (`et-kafka-broker-<id>`) se detecta solo.
+
+```bash
+sudo nohup python3 generate-sales.py > /tmp/generate-sales.log 2>&1 &
+```
+Lo deja corriendo en segundo plano aunque cierres la sesión SSM. Revisa el avance con `tail -f /tmp/generate-sales.log`
+y detenlo con `sudo pkill -f generate-sales.py`.
+
+Opciones útiles: `--interval 1` (más rápido), `--count 30` (se detiene solo), `--mode random` (60 % válidas,
+20 % tardías, 20 % inválidas) y `--dry-run` (muestra los eventos sin publicarlos).
