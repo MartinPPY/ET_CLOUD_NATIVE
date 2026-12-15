@@ -88,6 +88,14 @@ run "internal_alb" {
     )
     error_message = "/grafana must be routed to Grafana on ec2-monitoring, reachable only from the ALB."
   }
+
+  assert {
+    condition = (
+      contains(one(one(aws_lb_listener_rule.block_actuator_metrics.condition).path_pattern).values, "/actuator/prometheus") &&
+      aws_lb_listener_rule.block_actuator_metrics.action[0].fixed_response[0].status_code == "403"
+    )
+    error_message = "The ALB must block the actuator metrics endpoints from outside the cluster."
+  }
 }
 
 run "public_alb_fallback" {

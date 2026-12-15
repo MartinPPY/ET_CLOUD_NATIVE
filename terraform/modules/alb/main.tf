@@ -217,3 +217,27 @@ resource "aws_lb_listener_rule" "grafana" {
     }
   }
 }
+
+# The BFF exposes /actuator/prometheus without a token so that Alloy can scrape
+# it inside the cluster. The ALB is the only way in from outside, so it answers
+# 403 here. Target health checks do not go through listener rules.
+resource "aws_lb_listener_rule" "block_actuator_metrics" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 5
+
+  action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Forbidden"
+      status_code  = "403"
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/actuator/prometheus", "/actuator/prometheus/*", "/actuator/metrics", "/actuator/metrics/*"]
+    }
+  }
+}

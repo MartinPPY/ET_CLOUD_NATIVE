@@ -79,6 +79,19 @@ class BffEndpointsSecurityAndContractTest {
     }
 
     @Test
+    void healthIsAvailableWithoutAuthentication() throws Exception {
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
+    }
+
+    @Test
+    void prometheusEndpointIsNotBlockedBySecurity() throws Exception {
+        int statusCode = mockMvc.perform(get("/actuator/prometheus")).andReturn().getResponse().getStatus();
+
+        org.junit.jupiter.api.Assertions.assertNotEquals(HttpStatus.UNAUTHORIZED.value(), statusCode);
+        org.junit.jupiter.api.Assertions.assertNotEquals(HttpStatus.FORBIDDEN.value(), statusCode);
+    }
+
+    @Test
     void getStoresAndProductsWithSalesReadScopeReturnExpectedContract() throws Exception {
         when(salesCrudClient.getStores(anyString())).thenReturn(List.of(
                 new StoreDto("store-scl-01", "Santiago Centro")
