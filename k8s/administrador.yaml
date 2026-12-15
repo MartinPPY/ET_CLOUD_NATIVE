@@ -1,0 +1,81 @@
+# BFF. Runs on the "api" node and is published on a fixed NodePort that the ALB
+# target group (Terraform variable bff_node_port) forwards to.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: administrador
+  labels:
+    app: administrador
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: administrador
+  template:
+    metadata:
+      labels:
+        app: administrador
+      # Scraped by Alloy (k8s/monitoring) and pushed to Prometheus on ec2-monitoring.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      nodeSelector:
+        workload: api
+      containers:
+        - name: administrador
+          image: administrador
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: CRUD_BASE_URL
+              value: http://venta:8081
+          envFrom:
+            - configMapRef:
+                name: et-sales-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: administrador
+spec:
+  type: NodePort
+  # Keep the traffic on the node that received it (the ALB targets the "api" node).
+  externalTrafficPolicy: Local
+  selector:
+    app: administrador
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      nodePort: 30080

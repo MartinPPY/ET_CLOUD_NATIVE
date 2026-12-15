@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "java-springboot": {
+      "commit": "dedd9497db44924990a63fcc0a989c448dd7fdb5",
+      "computedHash": "7a3a5343773c126e788966041eca919180e3347f01b66d5dea8dd9923cafd897",
+      "skillPath": "skills/java-springboot/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "terraform-style-guide": {
+      "commit": "5e30fa5c867ba6777c37e4206babfd08049c396f",
+      "computedHash": "39a686ad7d71d99e5fbead0a5cbd666c096af8d38d152f7597eb314e5b2b622c",
+      "skillPath": "plugins/terraform/skills/terraform-style-guide/SKILL.md",
+      "source": "hashicorp/agent-skills",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

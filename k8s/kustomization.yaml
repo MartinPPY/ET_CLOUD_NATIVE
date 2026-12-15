@@ -1,0 +1,34 @@
+# Render with: kubectl kustomize k8s
+# ECR_REGISTRY is replaced by the registry host (terraform output -raw ecr_registry)
+# when applying; see DEPLOY_EKS.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: et-sales
+
+resources:
+  - namespace.yaml
+  - administrador.yaml
+  - venta.yaml
+  - sale-validator.yaml
+  - sale-processor.yaml
+
+# Requires k8s/config.env (copy of config.env.example, ignored by git).
+configMapGenerator:
+  - name: et-sales-config
+    envs:
+      - config.env
+
+images:
+  - name: administrador
+    newName: ECR_REGISTRY/et-sales/administrador
+    newTag: latest
+  - name: venta
+    newName: ECR_REGISTRY/et-sales/venta
+    newTag: latest
+  - name: sale-validator
+    newName: ECR_REGISTRY/et-sales/sale-validator
+    newTag: latest
+  - name: sale-processor
+    newName: ECR_REGISTRY/et-sales/sale-processor
+    newTag: latest

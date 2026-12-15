@@ -20,5 +20,6 @@ public class AppKafkaProperties {
         private String salesRaw = "ventas-raw";
         private String salesProcessed = "ventas-procesadas";
         private String salesRejected = "ventas-rechazadas";
+        private String salesRawDlq = "ventas-raw-dlq";
     }
 }

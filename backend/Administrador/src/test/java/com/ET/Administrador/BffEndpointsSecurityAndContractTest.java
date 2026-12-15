@@ -1,6 +1,8 @@
 package com.ET.Administrador;
 
+import static org.hamcrest.Matchers.blankOrNullString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -10,7 +12,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -24,6 +28,7 @@ import com.ET.Administrador.dto.SaleStatus;
 import com.ET.Administrador.dto.SaleStatusResponse;
 import com.ET.Administrador.dto.StoreDto;
 import com.ET.Administrador.exception.DownstreamServiceException;
+import com.ET.Administrador.security.CorrelationIdResponseFilter;
 import com.ET.Administrador.security.SecurityConstants;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -37,6 +42,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -46,6 +52,9 @@ class BffEndpointsSecurityAndContractTest {
     @Autowired
     private WebApplicationContext webApplicationContext;
 
+    @Autowired
+    private CorrelationIdResponseFilter correlationIdResponseFilter;
+
     @MockitoBean
     private SalesCrudClient salesCrudClient;
 
@@ -54,6 +63,7 @@ class BffEndpointsSecurityAndContractTest {
     @BeforeEach
     void setUp() {
         this.mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .addFilters(correlationIdResponseFilter)
                 .apply(springSecurity())
                 .build();
     }
@@ -66,6 +76,19 @@ class BffEndpointsSecurityAndContractTest {
                 .andExpect(jsonPath("$.error").value("Unauthorized"));
 
         verifyNoInteractions(salesCrudClient);
+    }
+
+    @Test
+    void healthIsAvailableWithoutAuthentication() throws Exception {
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
+    }
+
+    @Test
+    void prometheusEndpointIsNotBlockedBySecurity() throws Exception {
+        int statusCode = mockMvc.perform(get("/actuator/prometheus")).andReturn().getResponse().getStatus();
+
+        org.junit.jupiter.api.Assertions.assertNotEquals(HttpStatus.UNAUTHORIZED.value(), statusCode);
+        org.junit.jupiter.api.Assertions.assertNotEquals(HttpStatus.FORBIDDEN.value(), statusCode);
     }
 
     @Test
@@ -277,5 +300,45 @@ class BffEndpointsSecurityAndContractTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.message").value("Sale not found"));
+    }
+
+    @Test
+    void corsPreflightForPostSalesAllowsRequiredHeaders() throws Exception {
+        mockMvc.perform(options("/sales")
+                        .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .header(
+                                HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS,
+                                "authorization, content-type, idempotency-key, x-correlation-id, accept"
+                        ))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:5173"));
+    }
+
+    @Test
+    void correlationIdHeaderIsEchoedWhenProvidedAndGeneratedWhenMissing() throws Exception {
+        when(salesCrudClient.getStores(anyString())).thenReturn(List.of(
+                new StoreDto("store-scl-01", "Santiago Centro")
+        ));
+
+        mockMvc.perform(get("/stores")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer dev-token")
+                        .header(SecurityConstants.HEADER_DEV_SCOPES, "Sales.Read")
+                        .header(SecurityConstants.HEADER_CORRELATION_ID, "corr-echo-123"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(SecurityConstants.HEADER_CORRELATION_ID, "corr-echo-123"));
+
+        verify(salesCrudClient).getStores("corr-echo-123");
+
+        MvcResult generatedResult = mockMvc.perform(get("/stores")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer dev-token")
+                        .header(SecurityConstants.HEADER_DEV_SCOPES, "Sales.Read"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(SecurityConstants.HEADER_CORRELATION_ID, not(blankOrNullString())))
+                .andReturn();
+
+        String generatedCorrelationId = generatedResult.getResponse()
+                .getHeader(SecurityConstants.HEADER_CORRELATION_ID);
+        verify(salesCrudClient).getStores(generatedCorrelationId);
     }
 }

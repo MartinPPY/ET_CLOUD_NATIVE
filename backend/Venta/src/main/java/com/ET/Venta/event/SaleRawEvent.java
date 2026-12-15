@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 public record SaleRawEvent(
+        String eventId,
         String saleId,
         String correlationId,
         String storeId,

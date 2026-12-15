@@ -19,12 +19,29 @@ export class ApiError extends Error {
   }
 }
 
-function errorMessage(status: number): string {
+function errorMessage(status: number, detail: string | null = null): string {
   if (status === 401) return 'Sesión no válida o expirada (401). Vuelve a iniciar sesión.'
   if (status === 403) return 'No tienes permisos para esta operación (403).'
   if (status === 409) return 'La venta ya fue registrada (409).'
   if (status >= 500) return `El servidor no pudo procesar la solicitud (${status}).`
+  if (detail) return `Error en la solicitud (${status}): ${detail}`
   return `Error en la solicitud (${status}).`
+}
+
+async function extractErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json()
+    if (body && typeof body === 'object' && 'message' in body) {
+      const { message } = body as { message?: unknown }
+      if (typeof message === 'string') {
+        const trimmed = message.trim()
+        if (trimmed.length > 0) return trimmed
+      }
+    }
+  } catch {
+    // Non-JSON or empty error response body; fall back to status message.
+  }
+  return null
 }
 
 /**
@@ -37,10 +54,21 @@ export function createHttpApi(baseUrl: string, getAccessToken: () => Promise<str
     const headers = new Headers(init.headers)
     headers.set('Authorization', `Bearer ${token}`)
     headers.set('Accept', 'application/json')
+    if (!headers.has('X-Correlation-Id')) headers.set('X-Correlation-Id', crypto.randomUUID())
     if (init.body) headers.set('Content-Type', 'application/json')
 
-    const response = await fetch(`${baseUrl}${path}`, { ...init, headers })
-    if (!response.ok) throw new ApiError(response.status, errorMessage(response.status))
+    let response: Response
+    try {
+      response = await fetch(`${baseUrl}${path}`, { ...init, headers })
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      throw new ApiError(0, 'No se pudo conectar con el servidor. Verifica que el backend esté disponible.')
+    }
+
+    if (!response.ok) {
+      const detail = await extractErrorDetail(response)
+      throw new ApiError(response.status, errorMessage(response.status, detail))
+    }
     if (response.status === 204) return undefined as T
     return (await response.json()) as T
   }

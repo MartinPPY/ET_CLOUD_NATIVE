@@ -15,6 +15,7 @@ import com.ET.Venta.entity.SaleEntity;
 import com.ET.Venta.entity.SaleStatus;
 import com.ET.Venta.event.SaleProcessedEvent;
 import com.ET.Venta.event.SaleProcessedItemEvent;
+import com.ET.Venta.event.SaleRawEvent;
 import com.ET.Venta.event.SaleRejectedEvent;
 import com.ET.Venta.repository.OutboxEventRepository;
 import com.ET.Venta.repository.SaleRepository;
@@ -119,6 +120,10 @@ class SaleOutboxAndResultIntegrationTest {
         assertThat(outbox.getAggregateId()).isEqualTo(created.saleId());
         assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.PENDING);
         assertThat(outbox.getCorrelationId()).isEqualTo(correlationId);
+        SaleRawEvent rawEvent = objectMapper.readValue(outbox.getPayload(), SaleRawEvent.class);
+        assertThat(rawEvent.eventId()).isEqualTo(outbox.getId());
+        assertThat(rawEvent.saleId()).isEqualTo(created.saleId());
+        assertThat(rawEvent.correlationId()).isEqualTo(correlationId);
 
         // Panel query must NOT expose PENDING sales and must reject status=PENDING filter
         mockMvc.perform(get("/sales").param("status", "PROCESSED"))

@@ -1,0 +1,72 @@
+# MS Processor 1 (validation): ventas-raw -> ventas-validadas / ventas-raw-dlq + ventas-rechazadas.
+# Runs on the "processing" node. Kafka only, no HTTP traffic from outside the pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sale-validator
+  labels:
+    app: sale-validator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sale-validator
+  template:
+    metadata:
+      labels:
+        app: sale-validator
+      # Scraped by Alloy (k8s/monitoring) and pushed to Prometheus on ec2-monitoring.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8082"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      nodeSelector:
+        workload: processing
+      # Scale-out demo: when the "processing" node group grows, extra replicas prefer
+      # the new node. Stateless consumer: up to 3 replicas (one per ventas-raw partition).
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: sale-validator
+      containers:
+        - name: sale-validator
+          image: sale-validator
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8082
+          env:
+            - name: SERVER_PORT
+              value: "8082"
+          envFrom:
+            - configMapRef:
+                name: et-sales-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3

@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: et-sales
+    orgId: 1
+    folder: ET Sales
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards

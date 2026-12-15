@@ -1,0 +1,28 @@
+# Frontend for the AWS deployment (runs on ec2-frontend) served at https://et.martin-romero.cl.
+# The host Nginx (deploy/frontend/nginx/et-frontend.conf) terminates TLS with Certbot on 80/443 and
+# proxies to this container, which is only published on 127.0.0.1:8080.
+# The SPA reads its configuration at runtime from the VITE_* variables (docker/40-runtime-config.sh),
+# so the same image works for any domain. All values are public: the SPA is a public client.
+#
+# Usage on ec2-frontend (repository cloned, from this directory):
+#   cp .env.example .env   # fill in the Entra ID and API Gateway values
+#   docker compose up -d --build
+name: et-frontend
+
+services:
+  frontend:
+    build: ../../frontend
+    image: et-cloud-native/frontend:${FRONTEND_TAG:-latest}
+    container_name: et-frontend
+    restart: unless-stopped
+    environment:
+      VITE_AUTH_MODE: entra
+      VITE_API_MODE: http
+      VITE_ENTRA_CLIENT_ID: ${VITE_ENTRA_CLIENT_ID:?set VITE_ENTRA_CLIENT_ID in .env}
+      VITE_ENTRA_TENANT_ID: ${VITE_ENTRA_TENANT_ID:?set VITE_ENTRA_TENANT_ID in .env}
+      VITE_ENTRA_REDIRECT_URI: ${FRONTEND_URL:-https://et.martin-romero.cl}/redirect.html
+      VITE_ENTRA_POST_LOGOUT_REDIRECT_URI: ${FRONTEND_URL:-https://et.martin-romero.cl}/
+      VITE_API_SCOPES: ${VITE_API_SCOPES:?set VITE_API_SCOPES in .env}
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:?set VITE_API_BASE_URL in .env}
+    ports:
+      - "127.0.0.1:8080:80"

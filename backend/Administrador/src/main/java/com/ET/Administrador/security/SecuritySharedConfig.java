@@ -23,6 +23,7 @@ public class SecuritySharedConfig {
         configuration.setAllowedHeaders(List.of(
                 "Authorization",
                 "Content-Type",
+                "Accept",
                 SecurityConstants.HEADER_IDEMPOTENCY_KEY,
                 SecurityConstants.HEADER_CORRELATION_ID,
                 SecurityConstants.HEADER_DEV_SCOPES,
@@ -52,6 +53,9 @@ public class SecuritySharedConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                        // Scraped by Alloy inside the cluster. The ALB answers 403 to this path, so it is not
+                        // reachable from the API Gateway (terraform/modules/alb, block_actuator_metrics).
+                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus").permitAll()
                         .requestMatchers(HttpMethod.GET, "/stores", "/products", "/sales", "/sales/*/status")
                         .hasAuthority(SecurityConstants.SCOPE_SALES_READ)
                         .requestMatchers(HttpMethod.POST, "/sales")

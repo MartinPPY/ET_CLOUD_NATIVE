@@ -1,0 +1,134 @@
+# ZooKeeper + Kafka UI (Kafbat) for the AWS cluster (runs on ec2-zookeeper, public subnet).
+# The two brokers run on ec2-broker-1 and ec2-broker-2 in the private subnets (deploy/broker).
+# Uses bridge networking with explicit host port bindings. Kafka UI is published directly at
+# https://kafka.martin-romero.cl via host Nginx (deploy/zookeeper/nginx/ec2-zookeeper.conf)
+# with username/password login (LOGIN_FORM). ZooKeeper (2181) only accepts the brokers
+# (sg-zookeeper <- sg-kafka) and its JMX exporter (9405) only the monitoring host.
+services:
+  # Downloads the JMX Prometheus javaagent once into a shared volume (Maven Central, through the NAT).
+  jmx-agent:
+    image: curlimages/curl:${CURL_VERSION:-8.11.1}
+    container_name: et-jmx-agent-init
+    restart: "no"
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - >-
+        test -s /opt/jmx-agent/jmx_prometheus_javaagent.jar ||
+        curl -fsSL -o /opt/jmx-agent/jmx_prometheus_javaagent.jar
+        https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/$${JMX_EXPORTER_VERSION}/jmx_prometheus_javaagent-$${JMX_EXPORTER_VERSION}.jar
+    environment:
+      JMX_EXPORTER_VERSION: ${JMX_EXPORTER_VERSION:?set JMX_EXPORTER_VERSION in .env}
+    volumes:
+      - jmx_agent:/opt/jmx-agent
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
+    container_name: et-zookeeper
+    restart: unless-stopped
+    depends_on:
+      jmx-agent:
+        condition: service_completed_successfully
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_4LW_COMMANDS_WHITELIST: ruok,srvr
+      # Disable AdminServer (defaults to 8080) to save memory and avoid collisions with kafka-ui.
+      # JMX exporter on 9405 (deploy/jmx/zookeeper.yml), scraped by Prometheus on ec2-monitoring.
+      KAFKA_OPTS: "-Dzookeeper.admin.enableServer=false -javaagent:/opt/jmx-agent/jmx_prometheus_javaagent.jar=9405:/opt/jmx/zookeeper.yml"
+      KAFKA_HEAP_OPTS: ${ZOOKEEPER_HEAP_OPTS:--Xms256m -Xmx512m}
+    ports:
+      - "${ZOOKEEPER_PORT:-2181}:2181"
+      - "9405:9405"
+    volumes:
+      - jmx_agent:/opt/jmx-agent:ro
+      - ../jmx/zookeeper.yml:/opt/jmx/zookeeper.yml:ro
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_OPTS= cub zk-ready localhost:2181 5 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 10
+    networks:
+      - kafka-net
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:${KAFKA_UI_VERSION:?set KAFKA_UI_VERSION in .env}
+    container_name: et-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${KAFKA_UI_CLUSTER_NAME:?set KAFKA_UI_CLUSTER_NAME in .env}
+      # Private advertised listeners of both brokers (ec2-broker-1 and ec2-broker-2).
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: ${EC2_BROKER_1_PRIVATE_IP:?set EC2_BROKER_1_PRIVATE_IP in .env}:${KAFKA_PORT:-9092},${EC2_BROKER_2_PRIVATE_IP:?set EC2_BROKER_2_PRIVATE_IP in .env}:${KAFKA_PORT:-9092}
+      KAFKA_CLUSTERS_0_READONLY: ${KAFKA_UI_READONLY:-false}
+      DYNAMIC_CONFIG_ENABLED: "false"
+      # Honour X-Forwarded-* headers added by host Nginx (TLS termination via Certbot).
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      # Local username/password authentication (LOGIN_FORM). Credentials live only in .env.
+      AUTH_TYPE: LOGIN_FORM
+      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USER:-admin}
+      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD:?set KAFKA_UI_PASSWORD in .env}
+    ports:
+      # Bound to loopback so host Nginx owns ports 80/443 (also usable via SSM port forwarding).
+      - "127.0.0.1:${KAFKA_UI_PORT:-8080}:8080"
+    networks:
+      - kafka-net
+
+  # On-demand topic initializer. Run once both brokers are online:
+  #   docker compose --profile init run --rm kafka-init
+  kafka-init:
+    image: confluentinc/cp-kafka:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
+    container_name: et-kafka-init
+    profiles: ["init"]
+    restart: "no"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${EC2_BROKER_1_PRIVATE_IP:?set EC2_BROKER_1_PRIVATE_IP in .env}:${KAFKA_PORT:-9092},${EC2_BROKER_2_PRIVATE_IP:?set EC2_BROKER_2_PRIVATE_IP in .env}:${KAFKA_PORT:-9092}
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
+      KAFKA_TOPIC_REPLICATION_FACTOR: ${KAFKA_TOPIC_REPLICATION_FACTOR:-2}
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
+      KAFKA_TOPIC_SALES_RAW: ${KAFKA_TOPIC_SALES_RAW:-ventas-raw}
+      KAFKA_TOPIC_SALES_RAW_DLQ: ${KAFKA_TOPIC_SALES_RAW_DLQ:-ventas-raw-dlq}
+      KAFKA_TOPIC_SALES_VALIDATED: ${KAFKA_TOPIC_SALES_VALIDATED:-ventas-validadas}
+      KAFKA_TOPIC_SALES_PROCESSED: ${KAFKA_TOPIC_SALES_PROCESSED:-ventas-procesadas}
+      KAFKA_TOPIC_SALES_REJECTED: ${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}
+      KAFKA_TOPIC_SALES_AGGREGATED: ${KAFKA_TOPIC_SALES_AGGREGATED:-ventas-agregadas}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        # Wait until the brokers in the private subnets answer (up to ~2 minutes).
+        for attempt in $$(seq 1 24); do
+          KAFKA_OPTS= kafka-broker-api-versions --bootstrap-server "$$KAFKA_BOOTSTRAP_SERVERS" >/dev/null 2>&1 && break
+          echo "Waiting for brokers ($$attempt/24)..."; sleep 5
+        done
+        for topic in \
+          "$$KAFKA_TOPIC_SALES_RAW" \
+          "$$KAFKA_TOPIC_SALES_RAW_DLQ" \
+          "$$KAFKA_TOPIC_SALES_VALIDATED" \
+          "$$KAFKA_TOPIC_SALES_PROCESSED" \
+          "$$KAFKA_TOPIC_SALES_REJECTED" \
+          "$$KAFKA_TOPIC_SALES_AGGREGATED"; do
+          kafka-topics --bootstrap-server "$$KAFKA_BOOTSTRAP_SERVERS" --create --if-not-exists \
+            --topic "$$topic" \
+            --partitions "$$KAFKA_TOPIC_PARTITIONS" \
+            --replication-factor "$$KAFKA_TOPIC_REPLICATION_FACTOR" \
+            --config "min.insync.replicas=$$KAFKA_MIN_INSYNC_REPLICAS"
+        done
+        kafka-topics --bootstrap-server "$$KAFKA_BOOTSTRAP_SERVERS" --describe
+    networks:
+      - kafka-net
+
+volumes:
+  jmx_agent:
+  zookeeper_data:
+  zookeeper_log:
+
+networks:
+  kafka-net:
+    driver: bridge

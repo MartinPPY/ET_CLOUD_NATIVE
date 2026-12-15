@@ -1,0 +1,231 @@
+// Alloy DaemonSet of the EKS cluster. Every replica only handles the node it runs on
+// (NODE_NAME), so nothing is scraped or shipped twice:
+//   - kubelet and cAdvisor metrics of its node (through the API server proxy),
+//   - pods of its node annotated with prometheus.io/scrape=true (microservices,
+//     node-exporter and kube-state-metrics),
+//   - logs of the pods of its node.
+// Metrics go to Prometheus (remote write) and logs to Loki, both on ec2-monitoring.
+
+// ---------------------------------------------------------------------------
+// Outputs
+// ---------------------------------------------------------------------------
+
+prometheus.remote_write "monitoring" {
+  external_labels = {
+    cluster = sys.env("CLUSTER_NAME"),
+  }
+
+  endpoint {
+    url = sys.env("PROMETHEUS_REMOTE_WRITE_URL")
+  }
+}
+
+loki.write "monitoring" {
+  external_labels = {
+    cluster = sys.env("CLUSTER_NAME"),
+  }
+
+  endpoint {
+    url = sys.env("LOKI_URL")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Node metrics: kubelet and cAdvisor (CPU, memory, network and filesystem per container)
+// ---------------------------------------------------------------------------
+
+discovery.kubernetes "nodes" {
+  role = "node"
+
+  selectors {
+    role  = "node"
+    field = "metadata.name=" + sys.env("NODE_NAME")
+  }
+}
+
+discovery.relabel "kubelet" {
+  targets = discovery.kubernetes.nodes.targets
+
+  rule {
+    target_label = "__address__"
+    replacement  = "kubernetes.default.svc:443"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    regex         = "(.+)"
+    target_label  = "__metrics_path__"
+    replacement   = "/api/v1/nodes/$1/proxy/metrics"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    target_label  = "node"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_label_workload"]
+    target_label  = "workload"
+  }
+}
+
+discovery.relabel "cadvisor" {
+  targets = discovery.relabel.kubelet.output
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    regex         = "(.+)"
+    target_label  = "__metrics_path__"
+    replacement   = "/api/v1/nodes/$1/proxy/metrics/cadvisor"
+  }
+}
+
+prometheus.scrape "kubelet" {
+  job_name          = "kubelet"
+  targets           = discovery.relabel.kubelet.output
+  scheme            = "https"
+  scrape_interval   = "30s"
+  bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+  tls_config {
+    ca_file     = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    server_name = "kubernetes"
+  }
+
+  forward_to = [prometheus.remote_write.monitoring.receiver]
+}
+
+prometheus.scrape "cadvisor" {
+  job_name          = "cadvisor"
+  targets           = discovery.relabel.cadvisor.output
+  scheme            = "https"
+  scrape_interval   = "30s"
+  bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+  tls_config {
+    ca_file     = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    server_name = "kubernetes"
+  }
+
+  forward_to = [prometheus.relabel.cadvisor.receiver]
+}
+
+// Drops the cAdvisor series with no container (cgroup aggregates) to save space.
+prometheus.relabel "cadvisor" {
+  rule {
+    source_labels = ["container"]
+    regex         = ""
+    action        = "drop"
+  }
+
+  forward_to = [prometheus.remote_write.monitoring.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// Pods of this node: annotated scrape targets and logs
+// ---------------------------------------------------------------------------
+
+discovery.kubernetes "pods" {
+  role = "pod"
+
+  selectors {
+    role  = "pod"
+    field = "spec.nodeName=" + sys.env("NODE_NAME")
+  }
+}
+
+// Labels shared by metrics and logs of a pod.
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    separator     = ""
+    regex         = "(.+)"
+    target_label  = "app"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_node_name"]
+    target_label  = "node"
+  }
+}
+
+discovery.relabel "annotated_pods" {
+  targets = discovery.relabel.pods.output
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_scrape"]
+    regex         = "true"
+    action        = "keep"
+  }
+
+  // Scrape <pod IP>:<annotated port>. Pods with several container ports produce identical
+  // targets after this rule, which the scraper deduplicates.
+  rule {
+    source_labels = ["__meta_kubernetes_pod_ip", "__meta_kubernetes_pod_annotation_prometheus_io_port"]
+    separator     = ";"
+    regex         = "(.+);(\\d+)"
+    replacement   = "$1:$2"
+    target_label  = "__address__"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_path"]
+    regex         = "(.+)"
+    target_label  = "__metrics_path__"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_phase"]
+    regex         = "Pending|Succeeded|Failed|Unknown"
+    action        = "drop"
+  }
+}
+
+// honor_labels keeps the namespace/pod/node labels of kube-state-metrics series (they describe
+// the object, not the kube-state-metrics pod) instead of renaming them to exported_*.
+prometheus.scrape "pods" {
+  job_name        = "kubernetes-pods"
+  honor_labels    = true
+  targets         = discovery.relabel.annotated_pods.output
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.monitoring.receiver]
+}
+
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.process.pods.receiver]
+}
+
+// Adds the log level of the Spring Boot services as a label.
+loki.process "pods" {
+  stage.regex {
+    expression = "^\\S+\\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\\s"
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  stage.static_labels {
+    values = { source = "eks" }
+  }
+
+  forward_to = [loki.write.monitoring.receiver]
+}

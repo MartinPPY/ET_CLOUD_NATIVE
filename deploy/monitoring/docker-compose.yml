@@ -1,0 +1,108 @@
+# Observability backend for the AWS cluster (runs on ec2-monitoring).
+# - Prometheus pulls the Kafka/ZooKeeper JMX exporters and the node-exporter of every EC2, and
+#   receives the metrics of the EKS cluster through remote write (Alloy DaemonSet in k8s/monitoring).
+# - Loki receives the logs of the EC2 containers (deploy/agent) and of the EKS pods.
+# - Grafana is published directly at https://monitoring.martin-romero.cl via host Nginx
+#   (deploy/monitoring/nginx/ec2-monitoring.conf) with username/password login.
+# sg-monitoring restricts 9090/3100 to sg-kafka and the EKS nodes, and exposes only 80/443
+# publicly. Grafana binds to 127.0.0.1:3000 and is proxied by host Nginx.
+name: et-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:?set PROMETHEUS_VERSION in .env}
+    container_name: et-prometheus
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - /etc/prometheus/prometheus-entrypoint.sh
+    command:
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      # Endpoint /api/v1/write used by Alloy in the EKS cluster.
+      - --web.enable-remote-write-receiver
+    environment:
+      EC2_ZOOKEEPER_PRIVATE_IP: ${EC2_ZOOKEEPER_PRIVATE_IP:?set EC2_ZOOKEEPER_PRIVATE_IP in .env}
+      EC2_BROKER_1_PRIVATE_IP: ${EC2_BROKER_1_PRIVATE_IP:?set EC2_BROKER_1_PRIVATE_IP in .env}
+      EC2_BROKER_2_PRIVATE_IP: ${EC2_BROKER_2_PRIVATE_IP:?set EC2_BROKER_2_PRIVATE_IP in .env}
+      EC2_MONITORING_PRIVATE_IP: ${EC2_MONITORING_PRIVATE_IP:?set EC2_MONITORING_PRIVATE_IP in .env}
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/prometheus-entrypoint.sh:/etc/prometheus/prometheus-entrypoint.sh:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - monitoring-net
+
+  loki:
+    image: grafana/loki:${LOKI_VERSION:?set LOKI_VERSION in .env}
+    container_name: et-loki
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/loki.yaml
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    # No healthcheck: the Loki 3.x image is distroless (no /bin/sh, wget or curl), so any
+    # exec healthcheck fails. Readiness is checked from the host with curl http://127.0.0.1:3100/ready.
+    networks:
+      - monitoring-net
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:?set GRAFANA_VERSION in .env}
+    container_name: et-grafana
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    environment:
+      # Local username/password authentication. Credentials live only in .env.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      # Served at root / behind host Nginx + Certbot TLS.
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://monitoring.martin-romero.cl/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # CloudWatch datasource: the AWS SDK default chain uses LabInstanceProfile through IMDSv2
+      # (hop limit 2 in terraform/modules/compute lets the container reach it).
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_SDK_LOAD_CONFIG: "true"
+      GF_AWS_ALLOWED_AUTH_PROVIDERS: default,ec2_iam_role
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      # Bound to loopback so host Nginx owns ports 80/443 (also usable via SSM port forwarding).
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+    networks:
+      - monitoring-net
+
+volumes:
+  prometheus_data:
+  loki_data:
+  grafana_data:
+
+networks:
+  monitoring-net:
+    driver: bridge

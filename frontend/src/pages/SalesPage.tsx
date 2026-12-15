@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useApi } from '../api/ApiContext'
-import { summarize } from '../api/salesFilters'
+import { onlyProcessed, summarize } from '../api/salesFilters'
+import type { Store } from '../api/types'
 import { formatDateTime, formatMoney } from '../format'
 import { useAsync } from '../hooks'
 
@@ -9,20 +10,33 @@ const AUTO_REFRESH_MS = 10000
 /** Panel of PROCESSED sales only. Data comes from the BFF, never from Kafka topics. */
 export function SalesPage() {
   const api = useApi()
-  const load = useCallback(() => api.listProcessedSales(), [api])
-  const sales = useAsync(load)
+  const load = useCallback(
+    () =>
+      Promise.all([api.listProcessedSales(), api.listStores().catch((): Store[] => [])]).then(
+        ([sales, stores]) => ({ sales: onlyProcessed(sales), stores }),
+      ),
+    [api],
+  )
+  const panel = useAsync(load)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [storeFilter, setStoreFilter] = useState('')
 
-  const { reload } = sales
+  const { reload } = panel
   useEffect(() => {
     if (!autoRefresh) return
     const id = setInterval(reload, AUTO_REFRESH_MS)
     return () => clearInterval(id)
   }, [autoRefresh, reload])
 
-  const all = sales.data ?? []
-  const stores = [...new Set(all.map((s) => s.storeId))].sort()
+  const all = panel.data?.sales ?? []
+  const storeNameById = useMemo(
+    () => new Map<string, string>((panel.data?.stores ?? []).map((store) => [store.id, store.name])),
+    [panel.data?.stores],
+  )
+  const storeLabel = (id: string) => storeNameById.get(id) ?? id
+  const stores = [...new Set(all.map((s) => s.storeId))].sort((a, b) =>
+    storeLabel(a).localeCompare(storeLabel(b)),
+  )
   const visible = storeFilter ? all.filter((s) => s.storeId === storeFilter) : all
   const totals = summarize(visible)
 
@@ -40,7 +54,7 @@ export function SalesPage() {
               <option value="">Todas</option>
               {stores.map((id) => (
                 <option key={id} value={id}>
-                  {id}
+                  {storeLabel(id)}
                 </option>
               ))}
             </select>
@@ -49,8 +63,8 @@ export function SalesPage() {
             <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
             Auto-actualizar
           </label>
-          <button className="btn btn-ghost" onClick={reload} disabled={sales.loading}>
-            {sales.loading ? 'Actualizando…' : 'Actualizar'}
+          <button className="btn btn-ghost" onClick={reload} disabled={panel.loading}>
+            {panel.loading ? 'Actualizando…' : 'Actualizar'}
           </button>
         </div>
       </div>
@@ -70,9 +84,9 @@ export function SalesPage() {
         </div>
       </div>
 
-      {sales.error && <div className="alert">No se pudieron cargar las ventas: {sales.error}</div>}
+      {panel.error && <div className="alert">No se pudieron cargar las ventas: {panel.error}</div>}
 
-      {!sales.error && sales.data && visible.length === 0 && (
+      {!panel.error && panel.data && visible.length === 0 && (
         <p className="muted">Aún no hay ventas procesadas.</p>
       )}
 
@@ -95,7 +109,7 @@ export function SalesPage() {
                   <td className="mono small" title={sale.saleId}>
                     {sale.saleId.slice(0, 8)}
                   </td>
-                  <td>{sale.storeId}</td>
+                  <td>{storeLabel(sale.storeId)}</td>
                   <td className="small">
                     {sale.items.map((item) => `${item.quantity}× ${item.name}`).join(', ')}
                   </td>
