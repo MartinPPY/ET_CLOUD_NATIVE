@@ -154,10 +154,48 @@ variable "entra_tenant_id" {
   }
 }
 
-variable "frontend_bucket_name" {
-  description = "Name of the S3 bucket that stores the frontend build (globally unique)"
+variable "frontend_eip" {
+  description = "Existing Elastic IPv4 address to associate with ec2-frontend (e.g. 44.x.x.x). Leave null to skip EIP association."
   type        = string
-  default     = "et-cloud-native-frontend"
+  default     = null
+
+  validation {
+    condition     = var.frontend_eip == null || can(cidrhost("${var.frontend_eip}/32", 0))
+    error_message = "frontend_eip must be a valid IPv4 address (e.g. 44.200.10.20) or null."
+  }
+}
+
+variable "frontend_url" {
+  description = "Public URL used to access ec2-frontend (scheme + host, without path or trailing slash, e.g. https://app.example.com). Added to API Gateway CORS."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.frontend_url == null || can(regex("^https?://[^/]+$", var.frontend_url))
+    error_message = "frontend_url must be a valid origin (http:// or https:// without path or trailing slash)."
+  }
+}
+
+variable "monitoring_eip" {
+  description = "Existing Elastic IPv4 address to associate with ec2-monitoring (e.g. 44.x.x.x). Leave null to skip EIP association."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.monitoring_eip == null || can(cidrhost("${var.monitoring_eip}/32", 0))
+    error_message = "monitoring_eip must be a valid IPv4 address (e.g. 44.200.10.21) or null."
+  }
+}
+
+variable "monitoring_url" {
+  description = "Public URL used to access ec2-monitoring / Grafana (scheme + host, without path or trailing slash, e.g. https://grafana.example.com)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.monitoring_url == null || can(regex("^https?://[^/]+$", var.monitoring_url))
+    error_message = "monitoring_url must be a valid origin (http:// or https:// without path or trailing slash)."
+  }
 }
 
 variable "kafka_broker_port" {
@@ -166,20 +204,30 @@ variable "kafka_broker_port" {
   default     = 9092
 }
 
-variable "kafka_ui_port" {
-  description = "TCP port of Kafka UI on ec2-zookeeper; must match KAFKA_UI_PORT in deploy/ec2-zookeeper/kafka-ui/.env"
-  type        = number
-  default     = 8080
-}
-
 variable "extra_cors_origins" {
-  description = "Additional browser origins allowed by the API besides the CloudFront URL (for example http://localhost:5173)"
+  description = "Additional browser origins allowed by the API besides frontend_url (for example http://localhost:5173)"
   type        = list(string)
   default     = []
 }
 
-variable "grafana_port" {
-  description = "TCP port of Grafana on ec2-monitoring; must match GRAFANA_PORT in deploy/monitoring/.env"
-  type        = number
-  default     = 3000
+variable "zookeeper_eip" {
+  description = "Existing Elastic IPv4 address to associate with ec2-zookeeper (e.g. 44.x.x.x). Leave null to skip EIP association."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.zookeeper_eip == null || can(cidrhost("${var.zookeeper_eip}/32", 0))
+    error_message = "zookeeper_eip must be a valid IPv4 address (e.g. 44.200.10.22) or null."
+  }
+}
+
+variable "zookeeper_url" {
+  description = "Public URL used to access ec2-zookeeper / Kafka UI (scheme + host, without path or trailing slash, e.g. https://kafka.martin-romero.cl)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.zookeeper_url == null || can(regex("^https?://[^/]+$", var.zookeeper_url))
+    error_message = "zookeeper_url must be a valid origin (http:// or https:// without path or trailing slash)."
+  }
 }

@@ -100,6 +100,21 @@ frontend:
 > En el despliegue, el frontend debe servirse por **HTTPS**: Entra ID y PKCE lo exigen. Ver la sección 5 de
 > [docs/entra-id-setup.md](docs/entra-id-setup.md).
 
+### Producción: `https://et.martin-romero.cl` (ec2-frontend)
+
+El frontend se publica en `ec2-frontend` con el Nginx del host (TLS con Certbot) delante del contenedor:
+
+```
+Navegador ─HTTPS─► Nginx host :443 (deploy/frontend/nginx/et-frontend.conf) ─► contenedor 127.0.0.1:8080
+```
+
+1. DNS: registro `A` de `et.martin-romero.cl` apuntando a `terraform output -raw frontend_public_ip`.
+2. Nginx del host y certificado: seguir el encabezado de `deploy/frontend/nginx/et-frontend.conf`.
+3. Contenedor: en `deploy/frontend`, `cp .env.example .env`, completar valores y `docker compose up -d --build`.
+4. Entra ID (app SPA): redirect URIs `https://et.martin-romero.cl/redirect.html` y `https://et.martin-romero.cl/`.
+5. CORS: `frontend_url = "https://et.martin-romero.cl"` en `terraform.tfvars` (API Gateway) y
+   `CORS_ALLOWED_ORIGINS=https://et.martin-romero.cl` en `k8s/config.env` (BFF).
+
 ## Estructura
 
 ```

@@ -4,9 +4,9 @@ resource "aws_instance" "host" {
   ami                         = var.ami_id
   instance_type               = var.instance_type
   subnet_id                   = each.value.subnet_id
-  vpc_security_group_ids      = [each.value.security_group_id]
+  vpc_security_group_ids      = each.value.security_group_ids
   iam_instance_profile        = var.instance_profile_name
-  associate_public_ip_address = false
+  associate_public_ip_address = each.value.associate_public_ip_address
   user_data                   = var.user_data
   user_data_replace_on_change = true
 

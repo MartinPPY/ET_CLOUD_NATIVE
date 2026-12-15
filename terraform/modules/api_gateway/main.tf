@@ -2,17 +2,13 @@ locals {
   # With the VPC link the integration targets the ALB listener and API Gateway
   # forwards the original path. Without it (public ALB fallback) the URL must
   # carry the path explicitly.
-  bff_integration_uri      = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/{proxy}"
-  kafka_ui_integration_uri = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/kafka-ui/{proxy}"
-  kafka_ui_root_uri        = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/kafka-ui"
-  grafana_integration_uri  = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/grafana/{proxy}"
-  grafana_root_uri         = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/grafana"
+  bff_integration_uri = var.use_vpc_link ? var.alb_listener_arn : "http://${var.alb_dns_name}/{proxy}"
 }
 
 resource "aws_apigatewayv2_api" "main" {
   name          = "${var.name_prefix}-api"
   protocol_type = "HTTP"
-  description   = "Public entry point of the BFF and Kafka UI"
+  description   = "Public entry point of the BFF"
 
   # API Gateway answers CORS preflight requests itself, before the authorizer.
   cors_configuration {
@@ -88,78 +84,17 @@ resource "aws_apigatewayv2_integration" "bff" {
   timeout_milliseconds   = 29000
 }
 
-resource "aws_apigatewayv2_integration" "kafka_ui" {
-  api_id                 = aws_apigatewayv2_api.main.id
-  integration_type       = "HTTP_PROXY"
-  integration_method     = "ANY"
-  integration_uri        = local.kafka_ui_integration_uri
-  connection_type        = var.use_vpc_link ? "VPC_LINK" : "INTERNET"
-  connection_id          = var.use_vpc_link ? aws_apigatewayv2_vpc_link.main[0].id : null
-  payload_format_version = "1.0"
-  timeout_milliseconds   = 29000
-}
-
-resource "aws_apigatewayv2_integration" "kafka_ui_root" {
-  api_id                 = aws_apigatewayv2_api.main.id
-  integration_type       = "HTTP_PROXY"
-  integration_method     = "ANY"
-  integration_uri        = local.kafka_ui_root_uri
-  connection_type        = var.use_vpc_link ? "VPC_LINK" : "INTERNET"
-  connection_id          = var.use_vpc_link ? aws_apigatewayv2_vpc_link.main[0].id : null
-  payload_format_version = "1.0"
-  timeout_milliseconds   = 29000
-}
-
-# BFF: every request needs a valid Entra ID access token.
+# BFF: every non-OPTIONS request needs a valid Entra ID access token.
+# Using explicit HTTP methods instead of ANY lets API Gateway handle CORS
+# OPTIONS preflight requests natively (204) without invoking the JWT authorizer.
 resource "aws_apigatewayv2_route" "bff" {
+  for_each = toset(["GET", "POST", "PUT", "DELETE"])
+
   api_id             = aws_apigatewayv2_api.main.id
-  route_key          = "ANY /{proxy+}"
+  route_key          = "${each.value} /{proxy+}"
   target             = "integrations/${aws_apigatewayv2_integration.bff.id}"
   authorization_type = "JWT"
   authorizer_id      = aws_apigatewayv2_authorizer.entra.id
-}
-
-# Kafka UI: browsers do not send a bearer token, so Kafka UI runs its own
-# OAuth2 login against Entra ID. These routes are more specific than /{proxy+}.
-resource "aws_apigatewayv2_route" "kafka_ui" {
-  for_each = {
-    root  = { key = "ANY /kafka-ui", integration = aws_apigatewayv2_integration.kafka_ui_root.id }
-    proxy = { key = "ANY /kafka-ui/{proxy+}", integration = aws_apigatewayv2_integration.kafka_ui.id }
-  }
-
-  api_id             = aws_apigatewayv2_api.main.id
-  route_key          = each.value.key
-  target             = "integrations/${each.value.integration}"
-  authorization_type = "NONE"
-}
-
-resource "aws_apigatewayv2_integration" "grafana" {
-  for_each = {
-    root  = local.grafana_root_uri
-    proxy = local.grafana_integration_uri
-  }
-
-  api_id                 = aws_apigatewayv2_api.main.id
-  integration_type       = "HTTP_PROXY"
-  integration_method     = "ANY"
-  integration_uri        = each.value
-  connection_type        = var.use_vpc_link ? "VPC_LINK" : "INTERNET"
-  connection_id          = var.use_vpc_link ? aws_apigatewayv2_vpc_link.main[0].id : null
-  payload_format_version = "1.0"
-  timeout_milliseconds   = 29000
-}
-
-# Grafana: like Kafka UI, it runs its own OAuth2 login against Entra ID.
-resource "aws_apigatewayv2_route" "grafana" {
-  for_each = {
-    root  = "ANY /grafana"
-    proxy = "ANY /grafana/{proxy+}"
-  }
-
-  api_id             = aws_apigatewayv2_api.main.id
-  route_key          = each.value
-  target             = "integrations/${aws_apigatewayv2_integration.grafana[each.key].id}"
-  authorization_type = "NONE"
 }
 
 resource "aws_apigatewayv2_stage" "default" {

@@ -2,10 +2,10 @@
 # - Prometheus pulls the Kafka/ZooKeeper JMX exporters and the node-exporter of every EC2, and
 #   receives the metrics of the EKS cluster through remote write (Alloy DaemonSet in k8s/monitoring).
 # - Loki receives the logs of the EC2 containers (deploy/agent) and of the EKS pods.
-# - Grafana is published at <api_endpoint>/grafana through the API Gateway and the internal ALB,
-#   with Microsoft Entra ID login.
-# sg-monitoring restricts every published port: 9090/3100 to sg-kafka and the EKS nodes,
-# GRAFANA_PORT to the ALB. All of them are also reachable through an SSM port-forwarding tunnel.
+# - Grafana is published directly at https://monitoring.martin-romero.cl via host Nginx
+#   (deploy/monitoring/nginx/ec2-monitoring.conf) with username/password login.
+# sg-monitoring restricts 9090/3100 to sg-kafka and the EKS nodes, and exposes only 80/443
+# publicly. Grafana binds to 127.0.0.1:3000 and is proxied by host Nginx.
 name: et-monitoring
 
 services:
@@ -50,12 +50,8 @@ services:
       - loki_data:/loki
     ports:
       - "3100:3100"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready >/dev/null 2>&1 || exit 1"]
-      interval: 15s
-      timeout: 5s
-      start_period: 20s
-      retries: 10
+    # No healthcheck: the Loki 3.x image is distroless (no /bin/sh, wget or curl), so any
+    # exec healthcheck fails. Readiness is checked from the host with curl http://127.0.0.1:3100/ready.
     networks:
       - monitoring-net
 
@@ -67,34 +63,20 @@ services:
       prometheus:
         condition: service_healthy
       loki:
-        condition: service_healthy
+        condition: service_started
     environment:
-      # Emergency local admin; day-to-day access is through Entra ID.
+      # Local username/password authentication. Credentials live only in .env.
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
-      # Served under /grafana so that the ALB and the API Gateway can route by path.
-      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:?set GRAFANA_ROOT_URL in .env}
-      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # Served at root / behind host Nginx + Certbot TLS.
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://monitoring.martin-romero.cl/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
       GF_SECURITY_COOKIE_SECURE: "true"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
-      # Login with Microsoft Entra ID. The API Gateway route has no JWT authorizer because
-      # browsers do not send a bearer token; Grafana runs the login itself. Entra ID app roles
-      # "Admin", "Editor" and "Viewer" map to the Grafana roles; users without a role get Viewer.
-      GF_AUTH_AZUREAD_ENABLED: "true"
-      GF_AUTH_AZUREAD_NAME: Microsoft Entra ID
-      GF_AUTH_AZUREAD_ALLOW_SIGN_UP: "true"
-      GF_AUTH_AZUREAD_CLIENT_AUTHENTICATION: client_secret_post
-      GF_AUTH_AZUREAD_CLIENT_ID: ${GRAFANA_ENTRA_CLIENT_ID:?set GRAFANA_ENTRA_CLIENT_ID in .env}
-      GF_AUTH_AZUREAD_CLIENT_SECRET: ${GRAFANA_ENTRA_CLIENT_SECRET:?set GRAFANA_ENTRA_CLIENT_SECRET in .env}
-      GF_AUTH_AZUREAD_SCOPES: openid email profile
-      GF_AUTH_AZUREAD_AUTH_URL: https://login.microsoftonline.com/${ENTRA_TENANT_ID:?set ENTRA_TENANT_ID in .env}/oauth2/v2.0/authorize
-      GF_AUTH_AZUREAD_TOKEN_URL: https://login.microsoftonline.com/${ENTRA_TENANT_ID}/oauth2/v2.0/token
-      GF_AUTH_AZUREAD_ALLOWED_ORGANIZATIONS: ${ENTRA_TENANT_ID}
-      GF_AUTH_AZUREAD_USE_PKCE: "true"
-      GF_AUTH_AZUREAD_ROLE_ATTRIBUTE_STRICT: "false"
-      GF_AUTH_AZUREAD_SKIP_ORG_ROLE_SYNC: "false"
       # CloudWatch datasource: the AWS SDK default chain uses LabInstanceProfile through IMDSv2
       # (hop limit 2 in terraform/modules/compute lets the container reach it).
       AWS_REGION: ${AWS_REGION:-us-east-1}
@@ -104,10 +86,10 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
     ports:
-      # Restricted by sg-monitoring to the ALB security group (and usable via SSM port forwarding).
-      - "${GRAFANA_PORT:-3000}:3000"
+      # Bound to loopback so host Nginx owns ports 80/443 (also usable via SSM port forwarding).
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/grafana/api/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 30s

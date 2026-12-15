@@ -41,6 +41,30 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_eip.frontend[0]
+  values = {
+    id        = "eipalloc-0123456789abcdef0"
+    public_ip = "44.200.10.20"
+  }
+}
+
+override_data {
+  target = data.aws_eip.monitoring[0]
+  values = {
+    id        = "eipalloc-0123456789abcdef1"
+    public_ip = "44.200.10.21"
+  }
+}
+
+override_data {
+  target = data.aws_eip.zookeeper[0]
+  values = {
+    id        = "eipalloc-0123456789abcdef2"
+    public_ip = "44.200.10.22"
+  }
+}
+
 override_resource {
   target = module.eks.aws_eks_node_group.main
   values = {
@@ -52,22 +76,33 @@ variables {
   db_password         = "test-only-password"
   entra_api_client_id = "11111111-1111-1111-1111-111111111111"
   entra_tenant_id     = "22222222-2222-2222-2222-222222222222"
+  frontend_eip        = "44.200.10.20"
+  frontend_url        = "https://app.example.com"
+  monitoring_eip      = "44.200.10.21"
+  monitoring_url      = "https://monitoring.example.com"
+  zookeeper_eip       = "44.200.10.22"
+  zookeeper_url       = "https://kafka.example.com"
 }
 
 run "hosts" {
   command = apply
 
   assert {
-    condition     = toset(keys(module.compute.instances)) == toset(["ec2-zookeeper", "ec2-broker-2", "ec2-monitoring"])
-    error_message = "Expected the three requested instances."
+    condition     = toset(keys(module.compute.instances)) == toset(["ec2-zookeeper", "ec2-broker-2", "ec2-monitoring", "ec2-frontend"])
+    error_message = "Expected the four requested instances."
   }
 
   assert {
-    condition = alltrue([
-      for name in ["ec2-zookeeper", "ec2-broker-2"] :
-      toset(module.compute.instances[name].security_group_ids) == toset([module.security.kafka_security_group_id])
-    ])
-    error_message = "ZooKeeper and the broker must share the Kafka security group."
+    condition = (
+      toset(module.compute.instances["ec2-zookeeper"].security_group_ids) == toset([
+        module.security.kafka_security_group_id,
+        module.security.kafka_ui_security_group_id,
+      ]) &&
+      toset(module.compute.instances["ec2-broker-2"].security_group_ids) == toset([
+        module.security.kafka_security_group_id,
+      ])
+    )
+    error_message = "ec2-zookeeper must use sg-kafka + sg-kafka-ui, while ec2-broker-2 uses only sg-kafka."
   }
 
   assert {
@@ -76,19 +111,62 @@ run "hosts" {
   }
 
   assert {
+    condition     = toset(module.compute.instances["ec2-frontend"].security_group_ids) == toset([module.security.frontend_security_group_id])
+    error_message = "The frontend host must use the HTTP/HTTPS security group."
+  }
+
+  assert {
+    condition = (
+      contains(values(module.network.private_subnet_ids), module.compute.instances["ec2-broker-2"].subnet_id) &&
+      !module.compute.instances["ec2-broker-2"].associate_public_ip_address
+    )
+    error_message = "ec2-broker-2 must live in a private subnet without a public IP."
+  }
+
+  assert {
     condition = alltrue([
-      for host in module.compute.instances : contains(values(module.network.private_subnet_ids), host.subnet_id)
+      for name in ["ec2-frontend", "ec2-monitoring", "ec2-zookeeper"] :
+      contains(values(module.network.public_subnet_ids), module.compute.instances[name].subnet_id) &&
+      module.compute.instances[name].associate_public_ip_address
     ])
-    error_message = "Every instance must live in a private subnet."
+    error_message = "ec2-frontend, ec2-monitoring and ec2-zookeeper must live in public subnets with a public IP."
+  }
+
+  assert {
+    condition = (
+      length(aws_eip_association.frontend) == 1 &&
+      aws_eip_association.frontend[0].allocation_id == "eipalloc-0123456789abcdef0" &&
+      aws_eip_association.frontend[0].instance_id == module.compute.instances["ec2-frontend"].id &&
+      length(aws_eip_association.monitoring) == 1 &&
+      aws_eip_association.monitoring[0].allocation_id == "eipalloc-0123456789abcdef1" &&
+      aws_eip_association.monitoring[0].instance_id == module.compute.instances["ec2-monitoring"].id &&
+      length(aws_eip_association.zookeeper) == 1 &&
+      aws_eip_association.zookeeper[0].allocation_id == "eipalloc-0123456789abcdef2" &&
+      aws_eip_association.zookeeper[0].instance_id == module.compute.instances["ec2-zookeeper"].id
+    )
+    error_message = "The existing frontend, monitoring and zookeeper Elastic IPs must be associated with their instances."
+  }
+
+  assert {
+    condition = (
+      output.frontend_url == "https://app.example.com" &&
+      output.frontend_public_ip == "44.200.10.20" &&
+      output.monitoring_url == "https://monitoring.example.com" &&
+      output.grafana_url == "https://monitoring.example.com" &&
+      output.monitoring_public_ip == "44.200.10.21" &&
+      output.kafka_ui_url == "https://kafka.example.com" &&
+      output.zookeeper_public_ip == "44.200.10.22"
+    )
+    error_message = "Frontend, monitoring and zookeeper outputs must expose the configured URLs and Elastic IPs."
   }
 
   assert {
     condition = alltrue(flatten([
       for host in module.compute.instances : [
-        for package in ["amazon-ssm-agent.deb", "docker-ce", "docker-compose-plugin"] : strcontains(host.user_data, package)
+        for package in ["amazon-ssm-agent.deb", "docker-ce", "docker-compose-plugin", "nginx", "certbot", "python3-certbot-nginx"] : strcontains(host.user_data, package)
       ]
     ]))
-    error_message = "Every instance must install the SSM agent, Docker and Docker Compose on boot."
+    error_message = "Every instance must install the SSM agent, Docker, Docker Compose, Nginx and Certbot on boot."
   }
 
   assert {

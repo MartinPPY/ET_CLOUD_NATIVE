@@ -1,6 +1,7 @@
 #!/bin/bash
-# Installs the SSM agent, Docker Engine and Docker Compose on Debian. The
-# instances have no public IP: packages are downloaded through the NAT gateway.
+# Installs the SSM agent, Docker Engine, Docker Compose, Nginx and Certbot on Debian.
+# Private instances download packages through the NAT gateway; public instances
+# use the public subnet internet gateway.
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -40,3 +41,7 @@ retry apt-get update
 retry apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 systemctl enable --now docker
 usermod -aG docker admin
+
+# Nginx web server / reverse proxy and Certbot TLS plugin.
+retry apt-get install -y nginx certbot python3-certbot-nginx
+systemctl enable --now nginx

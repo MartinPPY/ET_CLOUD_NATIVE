@@ -16,13 +16,14 @@ Hay un solo NAT Gateway, en la subred pública de `us-east-1a`.
 **RDS:** PostgreSQL 16 (la misma versión que `backend/docker-compose.yml`), `db.t3.micro`, sin acceso público, base
 `sales_db` y usuario `sales_user`.
 
-**EC2** (Debian 13, `t3.medium`, sin IP pública), con Docker, Docker Compose y agente SSM instalados al arrancar:
+**EC2** (Debian 13, `t3.medium`), con Docker, Docker Compose, Nginx y agente SSM instalados al arrancar:
 
-| Instancia      | Subred    | Grupo de seguridad |
-|----------------|-----------|--------------------|
-| ec2-zookeeper  | private-a | sg-kafka           |
-| ec2-broker-2   | private-b | sg-kafka           |
-| ec2-monitoring | private-a | sg-monitoring      |
+| Instancia      | Subred    | IP pública | Grupo de seguridad |
+|----------------|-----------|------------|--------------------|
+| ec2-zookeeper  | public-a  | Sí (+ EIP opcional) | sg-kafka, sg-kafka-ui |
+| ec2-broker-2   | private-b | No         | sg-kafka           |
+| ec2-monitoring | public-a  | Sí (+ EIP opcional) | sg-monitoring |
+| ec2-frontend   | public-a  | Sí (+ EIP opcional) | sg-frontend |
 
 Las instancias se crean solo después del NAT Gateway, porque descargan los paquetes a través de él. Kafka, ZooKeeper y
 las herramientas de monitoreo todavía no se instalan.
@@ -31,15 +32,16 @@ las herramientas de monitoreo todavía no se instalan.
 
 | Grupo         | Entrada permitida                  |
 |---------------|------------------------------------|
-| sg-kafka      | sg-kafka y sg-monitoring           |
-| sg-monitoring | sg-kafka solo por TCP 3100, 4317, 4318 y 9090 (`monitoring_ingress_ports`) |
+| sg-kafka      | sg-kafka, sg-monitoring y `kafka_broker_port` (9092) desde el cluster EKS |
+| sg-kafka-ui   | TCP 80 (HTTP) y TCP 443 (HTTPS) desde internet (`0.0.0.0/0`), solo en `ec2-zookeeper` |
+| sg-monitoring | TCP 80/443 desde internet (`0.0.0.0/0`) y `monitoring_ingress_ports` (3100, 4317, 4318, 9090) desde `sg-kafka` y EKS |
+| sg-frontend   | TCP 80 (HTTP) y TCP 443 (HTTPS) desde internet (`0.0.0.0/0`) |
 | sg-rds        | puerto 5432 desde las subredes privadas y desde el cluster EKS |
-| sg-kafka (+)  | `kafka_broker_port` (9092) desde el cluster EKS; `kafka_ui_port` (8080) solo desde sg-alb |
 | sg-alb        | puerto 80 solo desde el VPC Link de API Gateway |
 | cluster EKS   | `bff_node_port` (30080) solo desde sg-alb |
 
-AWS no permite nombres de grupo que empiecen con `sg-`: el nombre real es `kafka-sg`, `monitoring-sg`, `rds-sg` y
-`alb-sg`, y el tag `Name` lleva `sg-kafka`, `sg-monitoring`, `sg-rds` y `sg-alb`.
+AWS no permite nombres de grupo que empiecen con `sg-`: el nombre real es `kafka-sg`, `kafka-ui-sg`, `monitoring-sg`, `frontend-sg`, `rds-sg` y
+`alb-sg`, y el tag `Name` lleva `sg-kafka`, `sg-kafka-ui`, `sg-monitoring`, `sg-frontend`, `sg-rds` y `sg-alb`.
 
 **EKS** (`et-sales-eks`, sin Auto Mode) con el control plane administrado por AWS y 2 nodos `t3.medium`, uno por
 node group:
@@ -60,13 +62,19 @@ roles).
 **Entrada pública**
 
 - **API Gateway** (HTTP API) con **JWT Authorizer** de Entra ID (issuer `https://login.microsoftonline.com/<tenant>/v2.0`,
-  audience = client ID de la API). Ruta `ANY /{proxy+}` → BFF con JWT; rutas `/kafka-ui` sin JWT (Kafka UI hace su
-  propio login con Entra ID). CORS solo para la URL de CloudFront (+ `extra_cors_origins`).
-- **VPC Link** → **ALB interno**: acción por defecto al NodePort del BFF en el nodo `api`; `/kafka-ui*` a
-  `ec2-zookeeper:8080`. Si Academy bloquea el VPC Link, `-var alb_internal=false` publica el ALB y API Gateway lo
-  llama por internet.
-- **Frontend:** bucket privado `et-cloud-native-frontend` servido por **CloudFront** con OAC (HTTPS, requisito de las
-  redirect URI de Entra ID).
+  audience = client ID de la API). Ruta `ANY /{proxy+}` → BFF con JWT. CORS solo para `frontend_url` (+ `extra_cors_origins`).
+- **VPC Link** → **ALB interno**: acción por defecto al NodePort del BFF en el nodo `api` (y bloqueo `403` a `/actuator/prometheus`). Si Academy bloquea el VPC Link, `-var alb_internal=false`
+  publica el ALB y API Gateway lo llama por internet.
+- **Frontend:** instancia `ec2-frontend` en `public-a` con `sg-frontend` (solo HTTP/HTTPS) y Nginx instalado. Permite
+  asociar una Elastic IP ya creada (`frontend_eip`) y configurar la URL pública (`frontend_url`) en `terraform.tfvars`;
+  el navegador consume los microservicios a través del `api_endpoint` de API Gateway.
+- **Kafka UI (`ec2-zookeeper`):** instancia en `public-a` con `sg-kafka` (tráfico interno de Kafka/ZooKeeper/JMX) + `sg-kafka-ui`
+  (HTTP/HTTPS público para Nginx/Certbot). Permite asociar una Elastic IP ya creada (`zookeeper_eip`) y configurar la URL pública
+  (`zookeeper_url`) en `terraform.tfvars`; el acceso a Kafka UI usa usuario y contraseña locales (`LOGIN_FORM`) sin pasar por API Gateway ni ALB.
+- **Observabilidad (`ec2-monitoring`):** instancia en `public-a` con `sg-monitoring` (HTTP/HTTPS público + puertos de
+  telemetría internos desde Kafka y EKS) y Nginx instalado. Permite asociar una Elastic IP ya creada (`monitoring_eip`)
+  y configurar la URL pública (`monitoring_url`) en `terraform.tfvars`, manteniendo su IP privada (`monitoring_private_ip`)
+  para recibir métricas y logs dentro de la VPC; el acceso a Grafana usa usuario y contraseña locales sin pasar por API Gateway ni ALB.
 
 El despliegue de imágenes, manifiestos y frontend está en [`DEPLOY_EKS.md`](../DEPLOY_EKS.md).
 
@@ -117,7 +125,7 @@ terraform destroy
 
 ## Comprobar las instancias
 
-El arranque tarda unos minutos. Las tres deben aparecer como `Online`:
+El arranque tarda unos minutos. Las cuatro deben aparecer como `Online`:
 
 ```powershell
 aws ssm describe-instance-information --query "InstanceInformationList[].[InstanceId,PingStatus]" --output table
@@ -129,7 +137,7 @@ Abre una sesión (el ID sale de `terraform output ec2_instances`):
 aws ssm start-session --target <instance-id>
 ```
 
-Dentro de la sesión, `sudo docker --version` y `sudo docker compose version` deben responder. Si no, revisa
+Dentro de la sesión, `sudo docker --version`, `sudo docker compose version` y `nginx -v` deben responder. Si no, revisa
 `/var/log/cloud-init-output.log`.
 
 ## Validación

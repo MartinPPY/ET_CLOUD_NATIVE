@@ -16,8 +16,9 @@ variable "instance_type" {
 variable "instances" {
   description = "Instances to create, keyed by name"
   type = map(object({
-    security_group_id = string
-    subnet_id         = string
+    associate_public_ip_address = optional(bool, false)
+    security_group_ids          = list(string)
+    subnet_id                   = string
   }))
 }
 

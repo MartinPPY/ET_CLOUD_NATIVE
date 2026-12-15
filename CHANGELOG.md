@@ -61,6 +61,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   `application` y con histogramas de latencia HTTP.
 - Dashboards de Grafana: resumen, cluster EKS, microservicios, Kafka y ZooKeeper, infraestructura EC2, servicios AWS
   (CloudWatch) y logs, generados por `deploy/monitoring/grafana/generate-dashboards.js`.
+- Despliegue del frontend en `ec2-frontend` (`deploy/frontend`) servido en `https://et.martin-romero.cl`: Nginx del
+  host con TLS de Certbot como proxy inverso al contenedor publicado solo en `127.0.0.1:8080`, con redirect URIs de
+  Entra ID y CORS del BFF/API Gateway apuntando al dominio.
+- Script de despliegue automático de las EC2 (`scripts/`, Node.js con ES Modules y AWS SDK v3): sube `deploy/` y
+  `frontend/` al bucket S3 `actividad-devops` y, por SSM, despliega monitoreo, Kafka (ZooKeeper + broker 2 y topics),
+  el frontend y los agentes de telemetría, con Nginx y certificados de Certbot por defecto (`--no-tls` para omitirlos).
 
 ### Changed
 - Contrato Outbox de `backend/Venta` (`SaleRawEvent` y `OutboxPublisherService`) ampliado de forma compatible hacia atrás con `eventId` y cabecera Kafka `X-Event-Id`.
@@ -77,6 +83,11 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - El ALB responde `403` a `/actuator/prometheus` y `/actuator/metrics` para que las métricas del BFF solo sean
   accesibles dentro del cluster.
 - `SalesPage` carga tiendas en paralelo junto a las ventas procesadas para mostrar nombres legibles de tienda manteniendo el filtro estricto `PROCESSED`.
+- Documentación actualizada en `DEPLOY_EKS.md` (configuración automatizada de EC2 mediante `scripts/` en Node.js) y `README.md` (guía reproducible, diagrama de arquitectura actualizado y ADR-001 de separación entre `SaleValidator` y `SaleProcessor`).
+
+### Fixed
+- Loki quedaba `unhealthy` y Grafana no arrancaba: la imagen de Loki 3.x no tiene shell, por lo que se quita su
+  healthcheck y Grafana depende de `service_started`; el script de despliegue verifica `/ready` desde el host.
 
 ## [0.1.0] - 2026-12-09
 

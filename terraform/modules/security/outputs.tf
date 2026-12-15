@@ -1,9 +1,21 @@
+output "frontend_security_group_id" {
+  description = "ID of the frontend security group (sg-frontend)"
+  value       = aws_security_group.frontend.id
+
+  depends_on = [aws_vpc_security_group_egress_rule.frontend]
+}
+
 output "kafka_security_group_id" {
   description = "ID of the Kafka security group (sg-kafka)"
   value       = aws_security_group.kafka.id
 
   # Instances need the egress rule before their first boot.
   depends_on = [aws_vpc_security_group_egress_rule.kafka]
+}
+
+output "kafka_ui_security_group_id" {
+  description = "ID of the Kafka UI web security group (sg-kafka-ui)"
+  value       = aws_security_group.kafka_ui.id
 }
 
 output "monitoring_security_group_id" {

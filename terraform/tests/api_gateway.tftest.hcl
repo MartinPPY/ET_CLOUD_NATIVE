@@ -3,7 +3,7 @@ mock_provider "aws" {}
 variables {
   alb_dns_name         = "internal-et-sales-alb.us-east-1.elb.amazonaws.com"
   alb_listener_arn     = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/et-sales-alb/0123456789abcdef/0123456789abcdef"
-  cors_allowed_origins = ["https://d111111abcdef8.cloudfront.net"]
+  cors_allowed_origins = ["https://et.martin-romero.cl"]
   entra_api_client_id  = "11111111-1111-1111-1111-111111111111"
   entra_tenant_id      = "22222222-2222-2222-2222-222222222222"
   name_prefix          = "et-sales"
@@ -31,27 +31,15 @@ run "jwt_and_vpc_link" {
 
   assert {
     condition = (
-      aws_apigatewayv2_route.bff.route_key == "ANY /{proxy+}" &&
-      aws_apigatewayv2_route.bff.authorization_type == "JWT" &&
-      aws_apigatewayv2_route.bff.authorizer_id == aws_apigatewayv2_authorizer.entra.id
+      toset(keys(aws_apigatewayv2_route.bff)) == toset(["GET", "POST", "PUT", "DELETE"]) &&
+      alltrue([
+        for method, route in aws_apigatewayv2_route.bff :
+        route.route_key == "${method} /{proxy+}" &&
+        route.authorization_type == "JWT" &&
+        route.authorizer_id == aws_apigatewayv2_authorizer.entra.id
+      ])
     )
-    error_message = "Every BFF request must go through the JWT authorizer."
-  }
-
-  assert {
-    condition = alltrue([
-      for route in aws_apigatewayv2_route.kafka_ui : route.authorization_type == "NONE" && startswith(route.route_key, "ANY /kafka-ui")
-    ])
-    error_message = "Kafka UI routes must skip the JWT authorizer (Kafka UI runs its own Entra ID login)."
-  }
-
-  assert {
-    condition = (
-      toset([for route in aws_apigatewayv2_route.grafana : route.route_key]) == toset(["ANY /grafana", "ANY /grafana/{proxy+}"]) &&
-      alltrue([for route in aws_apigatewayv2_route.grafana : route.authorization_type == "NONE"]) &&
-      alltrue([for integration in aws_apigatewayv2_integration.grafana : integration.connection_type == "VPC_LINK"])
-    )
-    error_message = "Grafana routes must reach the ALB through the VPC link and skip the JWT authorizer."
+    error_message = "Every non-OPTIONS BFF route must go through the JWT authorizer without intercepting CORS preflight."
   }
 
   assert {

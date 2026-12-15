@@ -1,281 +1,309 @@
 # Despliegue en EKS (AWS Academy)
 
-Guía paso a paso para levantar la infraestructura con Terraform, publicar las imágenes en ECR, desplegar los
-microservicios en EKS y subir el frontend a S3/CloudFront. Los comandos están en **PowerShell** (Windows); al final de
-cada bloque se indica la variante **bash** cuando difiere.
+Guía paso a paso para levantar la infraestructura con Terraform, configurar las instancias EC2 mediante los scripts de
+Node.js (`scripts/`), publicar las imágenes en ECR y desplegar los microservicios y agentes de observabilidad en EKS.
+
+Los comandos son directos (sin variables de shell ni bucles): reemplaza los valores entre `<...>` por los que te
+entregue `terraform output`.
 
 ```
-Navegador ─► CloudFront ─► S3 (et-cloud-native-frontend)
+Navegador ─HTTPS─► ec2-frontend (Nginx + Certbot :443 ─► contenedor :8080)
     │
-    └─► API Gateway (HTTP API, JWT Authorizer Entra ID) ─► VPC Link ─► ALB interno
-            ├─ /*          ─► NodePort 30080 ─► nodo "api":        Administrador (BFF) ─► Venta ─► RDS PostgreSQL
-            └─ /kafka-ui/* ─► ec2-zookeeper:8080 (Kafka UI, login Entra ID)
-                                         nodo "processing": SaleValidator + SaleProcessor ◄─► Kafka (EC2)
+    ├─► API Gateway (HTTP API, JWT Authorizer Entra ID) ─► VPC Link ─► ALB interno
+    │       └─ /* ─► NodePort 30080 ─► nodo "api":        Administrador (BFF) ─► Venta ─► RDS PostgreSQL
+    │                                  nodo "processing": SaleValidator + SaleProcessor ◄─► Kafka (EC2)
+    ├─HTTPS (User/Pass)─► ec2-zookeeper  (kafka.martin-romero.cl,      EIP + Nginx :443 ─► Kafka UI :8080)
+    └─HTTPS (User/Pass)─► ec2-monitoring (monitoring.martin-romero.cl, EIP + Nginx :443 ─► Grafana  :3000)
 ```
 
 ## 0. Requisitos
 
-- AWS CLI v2, Terraform ≥ 1.14, kubectl, Docker y Node.js 20+.
+- AWS CLI v2 (con el plugin de Session Manager), Terraform ≥ 1.14, kubectl, Docker, Node.js ≥ 22.4 (para los scripts de
+  despliegue de EC2 y generación de dashboards de Grafana) y `tar` en el `PATH` (incluido en Windows 10+).
 - Credenciales del Learner Lab cargadas (AWS Details → AWS CLI) en `~/.aws/credentials`. Caducan con la sesión.
+- Un bucket S3 temporal en `us-east-1` (por defecto `actividad-devops`, configurable en `scripts/.env`) usado por los
+  scripts de despliegue para transferir el paquete y los `.env` a las EC2 (el prefijo de cada ejecución se elimina
+  automáticamente al finalizar).
 - Microsoft Entra ID:
   - App registration **API** (BFF): expone `Sales.Read` y `Sales.Write`; en su manifiesto
     `"accessTokenAcceptedVersion": 2` (el JWT Authorizer valida el issuer `.../v2.0`).
-  - App registration **SPA** (frontend): redirect URI `<frontend_url>/redirect.html` (se conoce tras el paso 1).
-  - App registration **Web** (Kafka UI): redirect URI `<kafka_ui_url>/login/oauth2/code/azure` y un client secret.
+  - App registration **SPA** (frontend): redirect URIs `<frontend_url>/redirect.html` y `<frontend_url>/`.
 
 ## 1. Infraestructura con Terraform
 
-```powershell
+Antes de ejecutar Terraform, crea el archivo `terraform/terraform.tfvars` (ignorado por git) con los valores requeridos:
+
+```hcl
+db_password         = "<tu-password-rds>"
+entra_tenant_id     = "<tenant-id>"
+entra_api_client_id = "<api-client-id>"
+```
+
+> Para producción, agrega también en `terraform/terraform.tfvars` las variables `frontend_url`
+> (ej. `https://et.martin-romero.cl`), `frontend_eip`, `monitoring_url` (`https://monitoring.martin-romero.cl`),
+> `monitoring_eip`, `zookeeper_url` (`https://kafka.martin-romero.cl`) y `zookeeper_eip`. Sin `frontend_url` ni
+> `frontend_eip`, el CORS del API Gateway y el output `frontend_url` quedan en `http://localhost:5173`.
+
+Entra al directorio de Terraform y crea la infraestructura:
+
+```bash
 cd terraform
-```
-Entra al directorio de la configuración de Terraform.
-
-```powershell
-$env:TF_VAR_db_password = Read-Host "Contraseña de la base de datos" -MaskInput
-```
-Pide la contraseña de RDS sin mostrarla ni guardarla en disco (bash: `read -rs TF_VAR_db_password; export TF_VAR_db_password`).
-
-```powershell
-$env:TF_VAR_entra_tenant_id = "<tenant-id>"; $env:TF_VAR_entra_api_client_id = "<api-client-id>"
-```
-Define el tenant y el client ID de la API que usa el JWT Authorizer (bash: `export TF_VAR_entra_tenant_id=...`).
-
-```powershell
 terraform init
-```
-Descarga el provider AWS y registra los módulos.
-
-```powershell
 terraform plan -out tfplan
-```
-Muestra los recursos a crear (VPC, RDS, EC2 Kafka, EKS, ECR, ALB, API Gateway, S3 y CloudFront) y guarda el plan.
-
-```powershell
 terraform apply tfplan
 ```
-Crea la infraestructura (EKS y CloudFront tardan ~15 min).
 
-```powershell
-$ECR = terraform output -raw ecr_registry; $CLUSTER = terraform output -raw eks_cluster_name; $REGION = "us-east-1"
-```
-Guarda en variables el registro ECR, el nombre del cluster y la región para los pasos siguientes.
-
-```powershell
-cd ..
-```
-Vuelve a la raíz del repositorio.
+- `terraform init`: descarga el provider AWS y registra los módulos.
+- `terraform plan -out tfplan`: muestra los recursos a crear (VPC, RDS, EC2 Kafka/monitoring/frontend, EKS, ECR, ALB y API Gateway) y guarda el plan.
+- `terraform apply tfplan`: crea la infraestructura (EKS tarda ~15 min).
 
 > Si `terraform apply` falla al crear el VPC Link (restricción de AWS Academy), aplica de nuevo con
-> `-var alb_internal=false`: el ALB pasa a público y API Gateway lo llama por internet.
+> `terraform apply -var alb_internal=false`: el ALB pasa a público y API Gateway lo llama por internet.
 
-## 2. Kafka en EC2
+Consulta los valores que necesitarás en los siguientes pasos y vuelve a la raíz del repositorio:
 
-Las EC2 `ec2-zookeeper` y `ec2-broker-2` ejecutan los stacks de `deploy/zookeeper` y `deploy/broker-2`.
+```bash
+terraform output -raw ecr_registry
+terraform output -raw eks_cluster_name
+cd ..
+```
 
-```powershell
+Guarda a mano ambos resultados: los usarás como `<ecr-registry>` y `<cluster-name>`.
+
+## 2. Configuración de las EC2 con scripts de Node.js
+
+Las cuatro instancias EC2 (`ec2-zookeeper`, `ec2-broker-2`, `ec2-frontend` y `ec2-monitoring`) se configuran de forma
+automatizada mediante el script en Node.js de [`scripts/`](scripts/README.md) usando S3 (URLs prefirmadas) y AWS SSM
+Run Command, sin necesidad de abrir sesiones manuales ni clonar el repositorio en las instancias.
+
+El script cubre los cuatro *targets*:
+
+| Target | Instancias EC2 | Qué despliega |
+|---|---|---|
+| `monitoring` | `ec2-monitoring` | Prometheus, Loki y Grafana (`deploy/monitoring`) + Nginx/Certbot |
+| `kafka` | `ec2-zookeeper`, `ec2-broker-2` | ZooKeeper, Broker 1, Kafka UI, Broker 2, JMX exporter y creación de los 6 topics (`kafka-init`) + Nginx/Certbot |
+| `frontend` | `ec2-frontend` | Build y arranque de la SPA React en contenedor (`deploy/frontend`, con inyección de `VITE_*` en `/config.js`) + Nginx/Certbot |
+| `agent` | `ec2-zookeeper`, `ec2-broker-2`, `ec2-monitoring` | Grafana Alloy + node-exporter (`deploy/agent`), ejecutado al final tras `monitoring` |
+
+1. Obtén la URL del API Gateway y las IPs públicas de las instancias expuestas para crear/verificar los registros DNS
+   `A` (necesarios si despliegas con TLS activado):
+
+```bash
+terraform -chdir=terraform output -raw api_endpoint
+terraform -chdir=terraform output -raw frontend_public_ip
+terraform -chdir=terraform output -raw monitoring_public_ip
 terraform -chdir=terraform output ec2_instances
 ```
-Muestra el ID e IP privada de cada EC2 para completar los `.env` de `deploy/`.
 
-```powershell
-aws ssm start-session --target <ec2-zookeeper-id>
+2. Instala las dependencias del script y crea `scripts/.env` (ignorado por git) a partir de `scripts/.env.example`:
+
+```bash
+cd scripts
+npm install
+cp .env.example .env
 ```
-Abre una sesión en la EC2 sin SSH ni puertos públicos; ahí copia `deploy/zookeeper` junto con `deploy/jmx` (el
-compose monta `../jmx` para el exporter JMX de Prometheus), crea su `.env` desde
-`.env.example` (incluido el client secret de Kafka UI) y ejecuta `docker compose up -d`. Repite en `ec2-broker-2`
-con `deploy/broker-2` y luego crea los topics con `docker compose --profile init run --rm kafka-init` en
-`ec2-zookeeper`.
+
+Completa en `scripts/.env` el bucket (`S3_BUCKET`), `FRONTEND_URL`, las variables `VITE_*` (con `VITE_API_BASE_URL`
+apuntando a `<api-url>`), las credenciales de Kafka UI y Grafana, y `CERTBOT_EMAIL`. Las credenciales AWS se toman de
+`~/.aws/credentials` o variables `AWS_*`.
+
+3. Valida la configuración y despliega todas las EC2 (`monitoring`, `kafka` y `frontend` corren en paralelo; `agent` va
+   al final):
+
+```bash
+npm test
+npm run deploy:dry-run
+npm run deploy
+cd ..
+```
+
+- **Sin TLS (HTTP)**: si aún no tienes los registros DNS `A` apuntando a las Elastic IP, usa `npm run deploy:http`
+  (equivale a `npm run deploy -- --no-tls`). Nginx se instala en HTTP y Certbot se omite (si ya existía un certificado,
+  se conserva).
+- **Despliegue selectivo**: puedes ejecutar solo algunos *targets* pasando `--only` después de `--` (obligatorio con
+  `npm run`; con `node main.js` no hace falta):
+
+```bash
+npm run deploy -- --only=kafka
+npm run deploy -- --only=frontend
+npm run deploy -- --only=monitoring,agent
+```
+
+> Al terminar (incluso si ocurre un error), el script elimina automáticamente el prefijo temporal `runs/<timestamp>/`
+> del bucket S3. Para más detalles y estructura interna, consulta [`scripts/README.md`](scripts/README.md).
 
 ## 3. Conexión al cluster EKS
 
-```powershell
-aws eks update-kubeconfig --region $REGION --name $CLUSTER
+```bash
+aws eks update-kubeconfig --region us-east-1 --name <cluster-name>
 ```
+
 Agrega el cluster al kubeconfig local; quien ejecutó Terraform ya es administrador del cluster.
 
-```powershell
+```bash
 kubectl get nodes -L workload
 ```
+
 Verifica los 2 nodos y su etiqueta `workload` (`api` y `processing`).
 
 ## 4. Imágenes en ECR
 
-```powershell
-aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ECR
-```
-Autentica Docker contra el registro ECR de la cuenta.
+Autentica Docker contra el registro ECR de la cuenta:
 
-```powershell
-docker build -t "$ECR/et-sales/administrador:latest" backend/Administrador
+```bash
+aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin <ecr-registry>
 ```
-Construye la imagen del BFF etiquetada con su repositorio ECR.
 
-```powershell
-docker build -t "$ECR/et-sales/venta:latest" backend/Venta
-```
-Construye la imagen del MS CRUD.
+Construye la imagen de cada microservicio etiquetada con su repositorio ECR:
 
-```powershell
-docker build -t "$ECR/et-sales/sale-validator:latest" backend/SaleValidator
+```bash
+docker build -t <ecr-registry>/et-sales/administrador:latest backend/Administrador
+docker build -t <ecr-registry>/et-sales/venta:latest backend/Venta
+docker build -t <ecr-registry>/et-sales/sale-validator:latest backend/SaleValidator
+docker build -t <ecr-registry>/et-sales/sale-processor:latest backend/SaleProcessor
 ```
-Construye la imagen del Procesador 1 (validación).
 
-```powershell
-docker build -t "$ECR/et-sales/sale-processor:latest" backend/SaleProcessor
-```
-Construye la imagen del Procesador 2 (negocio, Kafka Streams).
+Sube las cuatro imágenes a ECR:
 
-```powershell
-foreach ($s in "administrador","venta","sale-validator","sale-processor") { docker push "$ECR/et-sales/${s}:latest" }
+```bash
+docker push <ecr-registry>/et-sales/administrador:latest
+docker push <ecr-registry>/et-sales/venta:latest
+docker push <ecr-registry>/et-sales/sale-validator:latest
+docker push <ecr-registry>/et-sales/sale-processor:latest
 ```
-Sube las cuatro imágenes a ECR (bash: `for s in administrador venta sale-validator sale-processor; do docker push "$ECR/et-sales/$s:latest"; done`).
 
 ## 5. Despliegue de los microservicios
 
-```powershell
-Copy-Item k8s/config.env.example k8s/config.env
-```
-Crea la configuración no secreta (ignorada por git); complétala con `terraform output` (Kafka, RDS, Entra ID, CORS).
+1. Crea la configuración no secreta (ignorada por git) y complétala con los valores de `terraform output` (Kafka, RDS, Entra ID, CORS):
 
-```powershell
+```bash
+cp k8s/config.env.example k8s/config.env
+```
+
+2. Abre `k8s/kustomization.yaml` y reemplaza `ECR_REGISTRY` por tu `<ecr-registry>` en las 4 imágenes.
+
+3. Crea el namespace `et-sales`:
+
+```bash
 kubectl apply -f k8s/namespace.yaml
 ```
-Crea el namespace `et-sales`.
 
-```powershell
-$DB_USER = terraform -chdir=terraform output -raw db_username; kubectl create secret generic venta-db -n et-sales --from-literal=SPRING_DATASOURCE_USERNAME=$DB_USER --from-literal=SPRING_DATASOURCE_PASSWORD=$env:TF_VAR_db_password
+4. Crea el Secret con las credenciales de RDS (puedes ver el usuario con `terraform -chdir=terraform output -raw db_username`):
+
+```bash
+kubectl create secret generic venta-db -n et-sales --from-literal=SPRING_DATASOURCE_USERNAME=<db-username> --from-literal=SPRING_DATASOURCE_PASSWORD=<db-password>
 ```
-Crea el Secret con las credenciales de RDS a partir de las variables ya cargadas, sin escribirlas en archivos.
 
-```powershell
-kubectl kustomize k8s | ForEach-Object { $_ -replace 'ECR_REGISTRY', $ECR } | kubectl apply -f -
+5. Aplica los manifiestos de Kubernetes:
+
+```bash
+kubectl apply -k k8s
 ```
-Renderiza los manifiestos, reemplaza el registro ECR y los aplica (bash: `kubectl kustomize k8s | sed "s|ECR_REGISTRY|$ECR|g" | kubectl apply -f -`).
 
-```powershell
+6. Confirma que `administrador` y `venta` corren en el nodo `api`, y `sale-validator` y `sale-processor` en `processing`:
+
+```bash
 kubectl get pods -n et-sales -o wide
 ```
-Confirma que Administrador y Venta corren en el nodo `api`, y SaleValidator y SaleProcessor en `processing`.
 
-```powershell
-kubectl rollout restart deployment -n et-sales
+> Si más adelante publicas imágenes nuevas con la etiqueta `latest`, reinicia los deployments para que descarguen la nueva versión:
+>
+> ```bash
+> kubectl rollout restart deployment -n et-sales
+> ```
+
+## 6. Agentes de observabilidad en EKS
+
+El stack central de observabilidad (Prometheus, Loki y Grafana en `ec2-monitoring`) y los agentes de las EC2
+(`deploy/agent` en `ec2-zookeeper`, `ec2-broker-2` y `ec2-monitoring`) ya quedaron desplegados en el paso 2 mediante
+`scripts/`. En EKS falta desplegar el DaemonSet de Alloy (`k8s/monitoring`), que envía métricas de kubelet/cAdvisor,
+node-exporter, kube-state-metrics y los microservicios (`/actuator/prometheus`) por *remote write* hacia Prometheus, y
+los logs de los pods hacia Loki. Grafana además consulta CloudWatch (RDS, ALB, API Gateway, NAT y EC2) con las
+credenciales de `LabInstanceProfile`.
+
+1. Obtén la IP privada de `ec2-monitoring` (destino de los agentes en EKS):
+
+```bash
+terraform -chdir=terraform output -raw monitoring_private_ip
 ```
-Fuerza que los pods descarguen de nuevo la etiqueta `latest` tras publicar imágenes nuevas.
 
-## 6. Frontend en S3 + CloudFront
+2. Crea la configuración de los agentes de EKS y reemplaza `<EC2_MONITORING_PRIVATE_IP>` por la IP privada obtenida:
 
-```powershell
-$API = terraform -chdir=terraform output -raw api_endpoint; $WEB = terraform -chdir=terraform output -raw frontend_url
+```bash
+cp k8s/monitoring/config.env.example k8s/monitoring/config.env
 ```
-Obtiene la URL pública del API Gateway y la URL HTTPS de CloudFront.
 
-```powershell
-$env:VITE_API_BASE_URL = $API; $env:VITE_ENTRA_REDIRECT_URI = "$WEB/redirect.html"; $env:VITE_ENTRA_POST_LOGOUT_REDIRECT_URI = "$WEB/"
+3. Despliega Alloy, node-exporter (uno por nodo) y kube-state-metrics en el namespace `monitoring`, y revisa los pods:
+
+```bash
+kubectl apply -k k8s/monitoring
+kubectl -n monitoring get pods -o wide
 ```
-Configura el build para usar el API Gateway y las redirect URI de CloudFront (el resto de `VITE_*` va en `frontend/.env.local`).
 
-```powershell
-npm --prefix frontend ci; npm --prefix frontend run build
-```
-Instala dependencias y genera `frontend/dist`.
+4. Abre Prometheus en `http://localhost:9090/targets` sin exponerlo mediante port-forwarding por SSM:
 
-```powershell
-aws s3 sync frontend/dist "s3://$(terraform -chdir=terraform output -raw frontend_bucket)" --delete
-```
-Sube el build al bucket privado y elimina archivos antiguos.
-
-```powershell
-aws cloudfront create-invalidation --distribution-id (terraform -chdir=terraform output -raw cloudfront_distribution_id) --paths "/*"
-```
-Invalida la caché de CloudFront para servir la versión nueva.
-
-## 7. Observabilidad
-
-Prometheus, Loki y Grafana corren en `ec2-monitoring` (`deploy/monitoring`). Las EC2 de Kafka entregan métricas JMX
-(9404/9405) y de host (node-exporter, 9100), y sus logs de Docker a través de Alloy (`deploy/agent`). En EKS, un DaemonSet
-de Alloy (`k8s/monitoring`) envía las métricas de kubelet/cAdvisor, node-exporter, kube-state-metrics y los
-microservicios (`/actuator/prometheus`) por *remote write*, y los logs de los pods a Loki. Grafana además lee
-CloudWatch (RDS, ALB, API Gateway, NAT, CloudFront y EC2) con las credenciales de `LabInstanceProfile`.
-
-```powershell
-terraform -chdir=terraform output -raw monitoring_private_ip; terraform -chdir=terraform output -raw grafana_url
-```
-Muestra la IP privada de `ec2-monitoring` (destino de los agentes) y la URL pública de Grafana.
-
-En Entra ID, crea un registro de aplicación **Web** para Grafana con la URI de redirección
-`<grafana_url>/login/azuread` y un client secret. Opcional: define los app roles `Admin`, `Editor` y `Viewer`
-(sin rol, el usuario entra como `Viewer`).
-
-```powershell
-aws ssm start-session --target <ec2-monitoring-id>
-```
-En `ec2-monitoring` copia `deploy/monitoring` y `deploy/agent`. Crea `deploy/monitoring/.env` desde `.env.example`
-(IPs privadas, `GRAFANA_ROOT_URL` con `/` final, contraseña de admin y client secret de Grafana) y ejecuta
-`docker compose up -d` en `deploy/monitoring`. Luego crea `deploy/agent/.env` con `NODE_NAME=ec2-monitoring` y
-ejecuta `docker compose up -d` en `deploy/agent`.
-
-En `ec2-zookeeper` y `ec2-broker-2`, copia `deploy/agent`, crea su `.env` (`NODE_NAME=ec2-zookeeper` o
-`ec2-broker-2` y `LOKI_URL` hacia `ec2-monitoring`) y ejecuta `docker compose up -d`. Si los stacks de Kafka ya
-estaban corriendo, vuelve a ejecutar `docker compose up -d` en `deploy/zookeeper` y `deploy/broker-2` para cargar el
-exporter JMX.
-
-```powershell
-Copy-Item k8s/monitoring/config.env.example k8s/monitoring/config.env
-```
-Crea la configuración de los agentes de EKS; reemplaza `<EC2_MONITORING_PRIVATE_IP>` por la IP privada de `ec2-monitoring`.
-
-```powershell
-kubectl apply -k k8s/monitoring; kubectl -n monitoring get pods -o wide
-```
-Despliega Alloy y node-exporter (uno por nodo) y kube-state-metrics en el namespace `monitoring`.
-
-```powershell
+```bash
 aws ssm start-session --target <ec2-monitoring-id> --document-name AWS-StartPortForwardingSession --parameters "portNumber=9090,localPortNumber=9090"
 ```
-Abre Prometheus en `http://localhost:9090/targets` sin exponerlo: los jobs `kafka-brokers`, `zookeeper`,
-`node-exporter` y `alloy-ec2` deben estar `UP`, y `up{job="kubernetes-pods"}` debe devolver los 4 microservicios,
-node-exporter y kube-state-metrics.
+
+Los jobs `kafka-brokers`, `zookeeper`, `node-exporter` y `alloy-ec2` deben estar `UP`, y `up{job="kubernetes-pods"}`
+debe devolver los 4 microservicios, node-exporter y kube-state-metrics.
 
 Los dashboards se aprovisionan en la carpeta **ET Sales**: Resumen, Cluster EKS, Microservicios, Kafka y ZooKeeper,
 Infraestructura EC2, Servicios AWS (CloudWatch) y Logs. Se generan con
 `node deploy/monitoring/grafana/generate-dashboards.js deploy/monitoring/grafana/provisioning/dashboards`; si los editas en la UI,
-lleva el cambio al script.
+lleva el cambio al script y vuelve a desplegar con `npm run deploy -- --only=monitoring` en `scripts/`.
 
-## 8. Verificación
+## 7. Verificación
 
-```powershell
-curl.exe -i "$API/stores"
+Usa la URL del API Gateway (`<api-url>`) obtenida con `terraform -chdir=terraform output -raw api_endpoint`.
+
+Sin token debe responder `401` (lo rechaza el JWT Authorizer antes de llegar al ALB):
+
+```bash
+curl.exe -i <api-url>/stores
 ```
-Sin token debe responder `401` (lo rechaza el JWT Authorizer antes de llegar al ALB).
 
-```powershell
-curl.exe -i -H "Authorization: Bearer <access-token>" "$API/stores"
+Con un access token válido de Entra ID debe responder `200` desde el BFF:
+
+```bash
+curl.exe -i -H "Authorization: Bearer <access-token>" <api-url>/stores
 ```
-Con un access token válido de Entra ID debe responder `200` desde el BFF.
 
-```powershell
-Start-Process "$WEB"; Start-Process (terraform -chdir=terraform output -raw kafka_ui_url)
+Las métricas del BFF no deben ser accesibles desde fuera (sin token responde `401`, y con token el ALB responde `403`):
+
+```bash
+curl.exe -i <api-url>/actuator/prometheus
 ```
-Abre el frontend (login con Entra ID) y Kafka UI (redirige al login de Entra ID y muestra el cluster `et-aws`).
 
-```powershell
-Start-Process (terraform -chdir=terraform output -raw grafana_url); curl.exe -i "$API/actuator/prometheus"
+> En Linux/macOS usa `curl` en lugar de `curl.exe`.
+
+Obtén las URLs públicas y ábrelas en el navegador:
+
+```bash
+terraform -chdir=terraform output -raw frontend_url
+terraform -chdir=terraform output -raw kafka_ui_url
+terraform -chdir=terraform output -raw grafana_url
 ```
-Abre Grafana (login con Entra ID). Las métricas del BFF no deben ser accesibles desde fuera: sin token, el JWT
-Authorizer responde `401`, y con token el ALB responde `403`.
 
-## 9. Destrucción completa
+- **Frontend**: login con Entra ID.
+- **Kafka UI** (`https://kafka.martin-romero.cl`): login con usuario y contraseña, muestra el cluster `et-aws`.
+- **Grafana** (`https://monitoring.martin-romero.cl`): login con usuario y contraseña.
 
-```powershell
-kubectl delete -k k8s/monitoring --ignore-not-found; kubectl delete -k k8s --ignore-not-found
+## 8. Destrucción completa
+
+Elimina los recursos de Kubernetes (opcional: ninguno crea recursos AWS fuera de Terraform):
+
+```bash
+kubectl delete -k k8s/monitoring --ignore-not-found
+kubectl delete -k k8s --ignore-not-found
 ```
-Elimina los recursos de Kubernetes (opcional: ninguno crea recursos AWS fuera de Terraform).
 
-```powershell
+Destruye toda la infraestructura (EKS, nodos, add-ons, ECR con imágenes, ALB, API Gateway, RDS, EC2 y VPC):
+
+```bash
 terraform -chdir=terraform destroy
 ```
-Destruye todo: EKS (sin Auto Mode), nodos, add-ons, ECR (con imágenes), ALB, API Gateway, CloudFront, S3 (con el
-build), RDS, EC2 y la VPC.
 
 ## Notas
 
@@ -283,4 +311,5 @@ build), RDS, EC2 y la VPC.
   `Service type: LoadBalancer` ni volúmenes persistentes: todo recurso AWS está en el estado de Terraform.
 - Kafka UI detrás de API Gateway tiene un timeout de 30 s y respuestas con buffer: el seguimiento en vivo de mensajes
   puede cortarse. Para eso usa un túnel SSM (`aws ssm start-session --document-name AWS-StartPortForwardingSession`).
-- Nunca commitees `k8s/config.env`, `k8s/monitoring/config.env`, los `.env` de `deploy/` ni `terraform.tfvars` con secretos.
+- Nunca commitees `k8s/config.env`, `k8s/monitoring/config.env`, `scripts/.env`, los `.env` de `deploy/` ni `terraform.tfvars` con secretos.
+  Si editaste `ECR_REGISTRY` en `k8s/kustomization.yaml`, recuerda no subir el ID de tu cuenta AWS al repositorio.

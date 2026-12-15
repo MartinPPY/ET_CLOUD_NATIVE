@@ -9,11 +9,12 @@ output "db_port" {
 }
 
 output "ec2_instances" {
-  description = "ID and private IP of every instance, keyed by name"
+  description = "ID, private IP and public IP of every instance, keyed by name"
   value = {
     for name, host in module.compute.instances : name => {
       id         = host.id
       private_ip = host.private_ip
+      public_ip  = host.public_ip
     }
   }
 }
@@ -43,11 +44,6 @@ output "api_endpoint" {
   value       = module.api_gateway.api_endpoint
 }
 
-output "cloudfront_distribution_id" {
-  description = "ID of the CloudFront distribution of the frontend"
-  value       = module.frontend.distribution_id
-}
-
 output "ecr_registry" {
   description = "ECR registry host used to log in and tag images"
   value       = split("/", module.ecr.repository_urls["administrador"])[0]
@@ -63,14 +59,14 @@ output "eks_cluster_name" {
   value       = module.eks.cluster_name
 }
 
-output "frontend_bucket" {
-  description = "S3 bucket that stores the frontend build"
-  value       = module.frontend.bucket_name
+output "frontend_public_ip" {
+  description = "Public IP address of ec2-frontend (Elastic IP when frontend_eip is configured)"
+  value       = var.frontend_eip != null ? var.frontend_eip : module.compute.instances["ec2-frontend"].public_ip
 }
 
 output "frontend_url" {
-  description = "HTTPS URL of the frontend (CloudFront)"
-  value       = module.frontend.url
+  description = "Configured public URL of the frontend (allowed in API Gateway CORS)"
+  value       = local.frontend_origin
 }
 
 output "kafka_bootstrap_servers" {
@@ -79,8 +75,8 @@ output "kafka_bootstrap_servers" {
 }
 
 output "kafka_ui_url" {
-  description = "Kafka UI behind the API Gateway (Entra ID login)"
-  value       = "${module.api_gateway.api_endpoint}/kafka-ui"
+  description = "Configured public URL of Kafka UI on ec2-zookeeper (falls back to EIP or public IP)"
+  value       = local.zookeeper_origin
 }
 
 output "db_username" {
@@ -89,11 +85,26 @@ output "db_username" {
 }
 
 output "grafana_url" {
-  description = "Grafana behind the API Gateway (Entra ID login)"
-  value       = "${module.api_gateway.api_endpoint}/grafana"
+  description = "Configured public URL of Grafana on ec2-monitoring (falls back to EIP or public IP)"
+  value       = local.monitoring_origin
 }
 
 output "monitoring_private_ip" {
   description = "Private IP of ec2-monitoring (Prometheus remote write and Loki endpoint of the agents)"
   value       = module.compute.instances["ec2-monitoring"].private_ip
+}
+
+output "monitoring_public_ip" {
+  description = "Public IP address of ec2-monitoring (Elastic IP when monitoring_eip is configured)"
+  value       = var.monitoring_eip != null ? var.monitoring_eip : module.compute.instances["ec2-monitoring"].public_ip
+}
+
+output "monitoring_url" {
+  description = "Configured public URL of ec2-monitoring (falls back to EIP or public IP)"
+  value       = local.monitoring_origin
+}
+
+output "zookeeper_public_ip" {
+  description = "Public IP address of ec2-zookeeper (Elastic IP when zookeeper_eip is configured)"
+  value       = var.zookeeper_eip != null ? var.zookeeper_eip : module.compute.instances["ec2-zookeeper"].public_ip
 }
