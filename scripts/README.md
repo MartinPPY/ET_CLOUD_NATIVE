@@ -6,7 +6,7 @@ Despliega en las EC2 creadas por Terraform:
 | Target | Hosts | Qué hace |
 |---|---|---|
 | `monitoring` | `ec2-monitoring` | Prometheus, Loki y Grafana (`deploy/monitoring`) |
-| `kafka` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2` | ZooKeeper y Kafka UI (subred pública), los 2 brokers (`deploy/broker`, subredes privadas) y creación de los 6 topics |
+| `kafka` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2` | ZooKeeper y Kafka UI (subred pública), los 2 brokers (`deploy/broker`, subredes privadas), creación de los 6 topics y el generador de ventas de prueba en `ec2-broker-1` |
 | `frontend` | `ec2-frontend` | Build y arranque del frontend (`deploy/frontend`) |
 | `agent` | `ec2-zookeeper`, `ec2-broker-1`, `ec2-broker-2`, `ec2-monitoring` | Alloy + node-exporter (`deploy/agent`), después de `monitoring` |
 
@@ -21,7 +21,12 @@ Despliega en las EC2 creadas por Terraform:
    ejecuta `docker compose`. `monitoring`, `kafka` y `frontend` corren en paralelo; `agent` va al final.
 5. Siempre instala el sitio de Nginx (proxy HTTP) y, salvo `--no-tls`, emite el certificado con Certbot (los registros DNS `A` ya deben apuntar a
    las Elastic IP); con `--no-tls`, si ya existe un certificado lo reinstala para no perder HTTPS.
-6. Al terminar, borra `runs/<timestamp>/` del bucket, incluso si algo falla.
+6. Con el target `kafka`, una vez creados los topics deja corriendo `deploy/broker/generate-sales.py` en `ec2-broker-1`
+   como servicio transitorio de systemd (`et-sales-generator`): sigue activo al cerrar la sesión SSM, se reinicia si
+   falla y cada redespliegue reemplaza la copia anterior, incluida una lanzada a mano con `nohup`. Con
+   `--no-generator` solo se detiene. En el broker: `journalctl -u et-sales-generator -f` para seguirlo y
+   `sudo systemctl stop et-sales-generator` para pararlo.
+7. Al terminar, borra `runs/<timestamp>/` del bucket, incluso si algo falla.
 
 Los secretos nunca se imprimen ni viajan en el texto del comando SSM; solo se publican en S3 durante la ejecución.
 
@@ -37,6 +42,7 @@ npm run deploy                # despliega todo
 npm run deploy -- --only=monitoring,agent
 npm run deploy -- --only=frontend,kafka,monitoring
 npm run deploy:http            # sin Certbot (equivale a -- --no-tls)
+npm run deploy -- --only=kafka --no-generator   # Kafka sin dejar el generador de ventas corriendo
 ```
 
 > TLS está activado por defecto: `npm run deploy` instala Nginx y emite o conserva los certificados con Certbot

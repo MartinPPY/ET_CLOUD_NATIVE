@@ -191,6 +191,47 @@ class BffEndpointsSecurityAndContractTest {
     }
 
     @Test
+    void postSalesForwardsOptionalEventTimeForLateSales() throws Exception {
+        Instant lateEventTime = Instant.parse("2026-12-10T21:55:00Z");
+        Instant createdAt = Instant.parse("2026-12-10T22:00:00Z");
+        when(salesCrudClient.createSale(
+                any(CreateSaleRequest.class),
+                eq("idem-late-001"),
+                eq("corr-late-001"),
+                eq("cashier-01")
+        )).thenReturn(new CreateSaleResponse("sale-late-001", SaleStatus.PENDING, createdAt));
+
+        String payload = """
+                {
+                  "storeId": "store-scl-01",
+                  "items": [{ "productId": "p-001", "quantity": 1 }],
+                  "eventTime": "2026-12-10T21:55:00Z"
+                }
+                """;
+
+        mockMvc.perform(post("/sales")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer dev-token")
+                        .header(SecurityConstants.HEADER_DEV_SCOPES, "Sales.Write")
+                        .header(SecurityConstants.HEADER_DEV_USER, "cashier-01")
+                        .header(SecurityConstants.HEADER_IDEMPOTENCY_KEY, "idem-late-001")
+                        .header(SecurityConstants.HEADER_CORRELATION_ID, "corr-late-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.saleId").value("sale-late-001"))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+
+        verify(salesCrudClient).createSale(
+                org.mockito.ArgumentMatchers.argThat(req ->
+                        "store-scl-01".equals(req.storeId()) && lateEventTime.equals(req.eventTime())
+                ),
+                eq("idem-late-001"),
+                eq("corr-late-001"),
+                eq("cashier-01")
+        );
+    }
+
+    @Test
     void getProcessedSalesFiltersOutNonProcessedRecordsDefensively() throws Exception {
         Instant eventTime = Instant.parse("2026-12-10T22:00:00Z");
         Instant processedAt = Instant.parse("2026-12-10T22:00:05Z");

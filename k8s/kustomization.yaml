@@ -21,14 +21,14 @@ configMapGenerator:
 
 images:
   - name: administrador
-    newName: ECR_REGISTRY/et-sales/administrador
+    newName: 710724662279.dkr.ecr.us-east-1.amazonaws.com/et-sales/administrador
     newTag: latest
   - name: venta
-    newName: ECR_REGISTRY/et-sales/venta
+    newName: 710724662279.dkr.ecr.us-east-1.amazonaws.com/et-sales/venta
     newTag: latest
   - name: sale-validator
-    newName: ECR_REGISTRY/et-sales/sale-validator
+    newName: 710724662279.dkr.ecr.us-east-1.amazonaws.com/et-sales/sale-validator
     newTag: latest
   - name: sale-processor
-    newName: ECR_REGISTRY/et-sales/sale-processor
+    newName: 710724662279.dkr.ecr.us-east-1.amazonaws.com/et-sales/sale-processor
     newTag: latest

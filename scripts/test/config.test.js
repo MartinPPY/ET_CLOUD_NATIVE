@@ -9,7 +9,12 @@ describe('parseCliArgs', () => {
     const options = parseCliArgs([]);
     assert.deepEqual([...options.targets], TARGETS);
     assert.equal(options.tls, true);
+    assert.equal(options.generator, true);
     assert.equal(options.dryRun, false);
+  });
+
+  it('parses --no-generator', () => {
+    assert.equal(parseCliArgs(['--no-generator']).generator, false);
   });
 
   it('parses --only, --no-tls and --dry-run', () => {

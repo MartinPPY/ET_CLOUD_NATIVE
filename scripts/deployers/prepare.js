@@ -11,7 +11,7 @@ export function prepareCommands(bundleUrl, envFiles) {
     `rm -rf ${REMOTE_ROOT}/deploy ${REMOTE_ROOT}/frontend`,
     `tar -xzf "$tmp/bundle.tgz" -C ${REMOTE_ROOT} --no-same-owner`,
     // Bundles built on Windows may carry CRLF line endings and lose the executable bit.
-    `find ${REMOTE_ROOT}/deploy ${REMOTE_ROOT}/frontend/docker -type f \\( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name '*.conf' -o -name '*.alloy' \\) -exec sed -i 's/\\r$//' {} +`,
+    `find ${REMOTE_ROOT}/deploy ${REMOTE_ROOT}/frontend/docker -type f \\( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' -o -name '*.conf' -o -name '*.alloy' \\) -exec sed -i 's/\\r$//' {} +`,
     `find ${REMOTE_ROOT} -type f -name '*.sh' -exec chmod +x {} +`,
     ...envFiles.flatMap(({ url, dest }) => [
       `curl -fsSL --retry 3 -o ${REMOTE_ROOT}/${dest} ${quote(url)}`,

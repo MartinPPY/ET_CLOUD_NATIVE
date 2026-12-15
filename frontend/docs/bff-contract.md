@@ -25,9 +25,9 @@ Es una **propuesta**: si el BFF expone otra forma, se ajusta en esos dos archivo
 Cabecera `Idempotency-Key: <uuid>`. El frontend reutiliza la misma clave si el usuario reintenta la misma compra, así
 que el backend puede devolver la venta existente en lugar de crear otra.
 
-Request:
+Request (`eventTime` es opcional; si se omite, el backend usa la hora actual; sirve para simular ventas tardías):
 ```json
-{ "storeId": "store-scl-01", "items": [{ "productId": "p-001", "quantity": 2 }] }
+{ "storeId": "store-scl-01", "items": [{ "productId": "p-001", "quantity": 2 }], "eventTime": "2026-12-10T21:55:00Z" }
 ```
 Respuesta `202 Accepted`. La venta queda **registrada**, no procesada:
 ```json

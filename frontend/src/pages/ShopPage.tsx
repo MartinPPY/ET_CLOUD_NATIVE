@@ -68,7 +68,7 @@ export function ShopPage() {
         crypto.randomUUID(),
       )
       setTrackedSaleId(result.saleId)
-      setEventNotice(`Venta inválida enviada (${productId}).`)
+      setEventNotice(`Venta inválida enviada (${productId}). El validador debería rechazarla.`)
     } catch (err) {
       setCheckoutError(errorText(err))
     } finally {
@@ -94,7 +94,7 @@ export function ShopPage() {
         crypto.randomUUID(),
       )
       setTrackedSaleId(result.saleId)
-      setEventNotice(`Venta tardía enviada (eventTime: ${lateEventTime}).`)
+      setEventNotice(`Venta tardía enviada (${productId}, eventTime: ${lateEventTime}).`)
     } catch (err) {
       setCheckoutError(errorText(err))
     } finally {
@@ -254,7 +254,9 @@ export function ShopPage() {
           {eventNotice && <p className="muted small" style={{ margin: 0 }}>{eventNotice}</p>}
         </div>
 
-        {trackedSaleId && <OrderTracker saleId={trackedSaleId} onClose={() => setTrackedSaleId(null)} />}
+        {trackedSaleId && (
+          <OrderTracker key={trackedSaleId} saleId={trackedSaleId} onClose={() => setTrackedSaleId(null)} />
+        )}
       </aside>
     </div>
   )

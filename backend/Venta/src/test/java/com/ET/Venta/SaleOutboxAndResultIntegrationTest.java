@@ -199,4 +199,47 @@ class SaleOutboxAndResultIntegrationTest {
                 .andExpect(jsonPath("$[0].items[0].name").value("Teclado mecánico"))
                 .andExpect(jsonPath("$[0].total").value(91980));
     }
+
+    @Test
+    void lateSalePreservesCustomEventTimeInOutboxAndProcessedPanel() throws Exception {
+        Instant lateEventTime = Instant.parse("2026-12-10T21:55:00Z");
+        String requestJson = """
+                {
+                  "storeId": "store-scl-01",
+                  "items": [{ "productId": "p-001", "quantity": 1 }],
+                  "eventTime": "2026-12-10T21:55:00Z"
+                }
+                """;
+
+        CreateSaleResponse created = objectMapper.readValue(
+                mockMvc.perform(post("/sales")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .header("Idempotency-Key", "idem-late-1")
+                                .content(requestJson))
+                        .andExpect(status().isAccepted())
+                        .andExpect(jsonPath("$.status").value("PENDING"))
+                        .andReturn().getResponse().getContentAsString(),
+                CreateSaleResponse.class
+        );
+
+        OutboxEventEntity outbox = outboxEventRepository.findAll().get(0);
+        SaleRawEvent rawEvent = objectMapper.readValue(outbox.getPayload(), SaleRawEvent.class);
+        assertThat(rawEvent.eventTime()).isEqualTo(lateEventTime);
+
+        SaleProcessedEvent processedEvent = new SaleProcessedEvent(
+                created.saleId(),
+                "corr-late-1",
+                "store-scl-01",
+                List.of(new SaleProcessedItemEvent("p-001", "Teclado mecánico", 1, 45990)),
+                45990,
+                Instant.parse("2026-12-10T22:00:05Z")
+        );
+        saleResultService.handleProcessedSale(processedEvent, objectMapper.writeValueAsString(processedEvent));
+
+        mockMvc.perform(get("/sales").param("status", "PROCESSED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].saleId").value(created.saleId()))
+                .andExpect(jsonPath("$[0].eventTime").value("2026-12-10T21:55:00Z"));
+    }
 }

@@ -69,6 +69,7 @@ public class SaleService {
         }
 
         Instant now = Instant.now();
+        Instant resolvedEventTime = request.eventTime() != null ? request.eventTime() : now;
         String saleId = UUID.randomUUID().toString();
         String resolvedCorrelationId = hasText(correlationId) ? correlationId.trim() : UUID.randomUUID().toString();
 
@@ -82,6 +83,7 @@ public class SaleService {
                 .total(null)
                 .rejectionReason(null)
                 .resultPayload(null)
+                .eventTime(resolvedEventTime)
                 .createdAt(now)
                 .processedAt(null)
                 .updatedAt(now)
@@ -118,7 +120,7 @@ public class SaleService {
                 saleId,
                 resolvedCorrelationId,
                 sale.getStoreId(),
-                now,
+                resolvedEventTime,
                 rawItems
         );
         String payload = objectMapper.writeValueAsString(rawEvent);
@@ -176,7 +178,7 @@ public class SaleService {
                 sale.getStatus(),
                 items,
                 sale.getTotal(),
-                sale.getCreatedAt(),
+                sale.getEventTime() != null ? sale.getEventTime() : sale.getCreatedAt(),
                 sale.getProcessedAt()
         );
     }

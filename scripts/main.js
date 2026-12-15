@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deploys the EC2 workloads of the project: monitoring, Kafka (ZooKeeper + Kafka UI and brokers 1 and 2), frontend and the
-// telemetry agents. Usage: npm run deploy -- [--only=monitoring,kafka,frontend,agent] [--tls] [--dry-run]
+// telemetry agents. Usage: npm run deploy -- [--only=monitoring,kafka,frontend,agent] [--no-tls] [--no-generator] [--dry-run]
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createClients } from './lib/aws.js';
@@ -35,6 +35,9 @@ const selected = Object.entries(DEPLOYERS).filter(([target]) => config.targets.h
 log.info(`targets: ${selected.map(([target]) => target).join(', ')}${config.tls ? ' (with TLS)' : ''}${config.dryRun ? ' [dry-run]' : ''}`);
 if (!config.tls) {
   log.warn('TLS disabled (--no-tls): Nginx sites are installed over HTTP and Certbot will not run');
+}
+if (config.targets.has('kafka') && !config.generator) {
+  log.warn('sales generator disabled (--no-generator): it will be stopped on ec2-broker-1');
 }
 
 const clients = createClients(config.env.AWS_REGION);

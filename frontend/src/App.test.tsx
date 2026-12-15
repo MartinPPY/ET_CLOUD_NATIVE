@@ -44,4 +44,22 @@ describe('shopping flow (mock auth + mock API)', () => {
     await user.click(screen.getByRole('link', { name: 'Ventas procesadas' }))
     expect(await screen.findByText('Aún no hay ventas procesadas.')).toBeInTheDocument()
   })
+
+  it('triggers invalid and late test sales from the shop panel', async () => {
+    const user = userEvent.setup()
+    renderApp()
+
+    await user.click(await screen.findByRole('button', { name: /entrar/i }))
+    await screen.findByText('Teclado mecánico')
+
+    const cart = screen.getByRole('complementary', { name: 'Carrito' })
+
+    await user.click(within(cart).getByRole('button', { name: 'Crear venta inválida' }))
+    expect(await within(cart).findByText(/Venta inválida enviada \(p-999\)/i)).toBeInTheDocument()
+    expect(within(cart).getByText('Venta registrada')).toBeInTheDocument()
+
+    await user.click(within(cart).getByRole('button', { name: 'Crear venta tardía' }))
+    expect(await within(cart).findByText(/Venta tardía enviada \(p-001, eventTime:/i)).toBeInTheDocument()
+    expect(within(cart).getByText('Venta registrada')).toBeInTheDocument()
+  })
 })

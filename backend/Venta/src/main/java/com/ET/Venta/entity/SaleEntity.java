@@ -56,6 +56,9 @@ public class SaleEntity {
     @Column(name = "result_payload", columnDefinition = "TEXT")
     private String resultPayload;
 
+    @Column(name = "event_time")
+    private Instant eventTime;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

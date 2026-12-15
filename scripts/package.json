@@ -2,7 +2,7 @@
   "name": "et-ec2-deploy",
   "version": "0.1.0",
   "private": true,
-  "description": "Deploys the frontend, Kafka (ZooKeeper + broker 2), monitoring and telemetry agents to the EC2 hosts through S3 and SSM",
+  "description": "Deploys the frontend, Kafka (ZooKeeper + Kafka UI, brokers 1 and 2 and the test sales generator), monitoring and telemetry agents to the EC2 hosts through S3 and SSM",
   "type": "module",
   "engines": {
     "node": ">=22.4"

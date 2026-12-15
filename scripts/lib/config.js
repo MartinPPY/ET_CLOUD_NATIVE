@@ -19,17 +19,23 @@ const REQUIRED = {
 // The public URLs are always required (they name the Nginx sites); TLS (the default) adds the Certbot email.
 const REQUIRED_WITH_TLS = ['CERTBOT_EMAIL'];
 
-const HELP = `Usage: node main.js [--only=monitoring,kafka,frontend,agent] [--no-tls] [--dry-run]
+const HELP = `Usage: node main.js [--only=monitoring,kafka,frontend,agent] [--no-tls] [--no-generator] [--dry-run]
 
-  --only     Comma separated targets to deploy (default: all)
-  --no-tls   Skip Certbot (default: issue or keep the Let's Encrypt certificates; Nginx sites are always configured)
-  --dry-run  Validate config, find the instances and build the bundle without uploading or running anything
-  --help     Show this message`;
+  --only          Comma separated targets to deploy (default: all)
+  --no-tls        Skip Certbot (default: issue or keep the Let's Encrypt certificates; Nginx sites are always configured)
+  --no-generator  kafka target: stop the test sales generator instead of leaving it running on ec2-broker-1
+  --dry-run       Validate config, find the instances and build the bundle without uploading or running anything
+  --help          Show this message`;
 
 // `npm run deploy --tls` (without `--`) makes npm keep the flags as its own config (npm_config_tls, ...)
 // and run the script without them. npm 11 exports --tls as "true" and --no-tls as "" (empty); --only is an
 // npm config of its own and is not exported at all, so it cannot be detected here (documented in README).
-const SWALLOWED_FLAGS = { tls: 'npm_config_tls', only: 'npm_config_only', 'dry-run': 'npm_config_dry_run' };
+const SWALLOWED_FLAGS = {
+  tls: 'npm_config_tls',
+  generator: 'npm_config_generator',
+  only: 'npm_config_only',
+  'dry-run': 'npm_config_dry_run',
+};
 
 export function assertNoSwallowedFlags(env) {
   if (!env.npm_lifecycle_event) return;
@@ -51,6 +57,8 @@ export function parseCliArgs(argv) {
       only: { type: 'string' },
       // TLS is on by default so a plain `npm run deploy` issues the certificates; --no-tls turns it off.
       tls: { type: 'boolean', default: true },
+      // The kafka target leaves the test sales generator running; --no-generator stops it instead.
+      generator: { type: 'boolean', default: true },
       'dry-run': { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
@@ -66,7 +74,13 @@ export function parseCliArgs(argv) {
     throw new Error(`Unknown target(s): ${unknown.join(', ')}. Valid targets: ${TARGETS.join(', ')}`);
   }
 
-  return { targets: new Set(only), tls: values.tls, dryRun: values['dry-run'], help: values.help };
+  return {
+    targets: new Set(only),
+    tls: values.tls,
+    generator: values.generator,
+    dryRun: values['dry-run'],
+    help: values.help,
+  };
 }
 
 const isMissing = (value) => value === undefined || value.trim() === '' || /^<.+>$/.test(value.trim());

@@ -179,6 +179,11 @@ que el Outbox.
 > panel del frontend**. Sirven para ejercitar el pipeline de Kafka (validación, DLQ, agregación, eventos tardíos, lag).
 > Para ver ventas en el panel hay que comprar desde el frontend.
 
+> Si despliegas con `scripts/` (target `kafka`), el generador ya queda corriendo en `ec2-broker-1` como servicio
+> `et-sales-generator`: síguelo con `sudo journalctl -u et-sales-generator -f` y detenlo con
+> `sudo systemctl stop et-sales-generator` (o redespliega con `--no-generator`). Los pasos siguientes son para
+> ejecutarlo a mano; no lo lances dos veces en paralelo si no quieres duplicar el ritmo de ventas.
+
 ```powershell
 aws ssm start-session --target <ID_EC2_BROKER_N>
 ```
