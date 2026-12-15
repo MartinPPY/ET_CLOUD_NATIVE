@@ -18,3 +18,4 @@ Thumbs.db
 
 # Kubernetes configuration generated from terraform outputs
 k8s/config.env
+k8s/monitoring/config.env

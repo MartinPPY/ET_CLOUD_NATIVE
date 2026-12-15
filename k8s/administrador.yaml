@@ -15,6 +15,11 @@ spec:
     metadata:
       labels:
         app: administrador
+      # Scraped by Alloy (k8s/monitoring) and pushed to Prometheus on ec2-monitoring.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
     spec:
       nodeSelector:
         workload: api

@@ -20,6 +20,11 @@ spec:
     metadata:
       labels:
         app: sale-processor
+      # Scraped by Alloy (k8s/monitoring) and pushed to Prometheus on ec2-monitoring.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8083"
+        prometheus.io/path: /actuator/prometheus
     spec:
       nodeSelector:
         workload: processing
