@@ -1,0 +1,137 @@
+# ZooKeeper + Kafka Broker 1 + Kafka UI (Kafbat) for the AWS cluster (runs on ec2-zookeeper).
+# Uses bridge networking with explicit host port bindings; Kafka UI listens on 127.0.0.1 only
+# and is accessed through an SSM port-forwarding tunnel.
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
+    container_name: et-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_4LW_COMMANDS_WHITELIST: ruok,srvr
+      # Disable AdminServer (defaults to 8080) to save memory and avoid collisions with kafka-ui.
+      KAFKA_OPTS: "-Dzookeeper.admin.enableServer=false"
+      KAFKA_HEAP_OPTS: ${ZOOKEEPER_HEAP_OPTS:--Xms256m -Xmx512m}
+    ports:
+      - "${ZOOKEEPER_PORT:-2181}:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD-SHELL", "cub zk-ready localhost:2181 5 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 10
+    networks:
+      - kafka-net
+
+  kafka-broker-1:
+    image: confluentinc/cp-kafka:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
+    container_name: et-kafka-broker-1
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${EC2_ZOOKEEPER_PRIVATE_IP:?set EC2_ZOOKEEPER_PRIVATE_IP in .env}:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: ${KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR:-2}
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: ${KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR:-2}
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: ${KAFKA_TRANSACTION_STATE_LOG_MIN_ISR:-1}
+      KAFKA_DEFAULT_REPLICATION_FACTOR: ${KAFKA_DEFAULT_REPLICATION_FACTOR:-2}
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 3000
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS:-24}
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms512m -Xmx1024m}
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 25s
+      retries: 10
+    networks:
+      - kafka-net
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:${KAFKA_UI_VERSION:?set KAFKA_UI_VERSION in .env}
+    container_name: et-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      kafka-broker-1:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${KAFKA_UI_CLUSTER_NAME:?set KAFKA_UI_CLUSTER_NAME in .env}
+      # Private advertised listeners of both brokers (ec2-zookeeper and ec2-broker-2).
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: ${EC2_ZOOKEEPER_PRIVATE_IP:?set EC2_ZOOKEEPER_PRIVATE_IP in .env}:${KAFKA_PORT:-9092},${EC2_BROKER_2_PRIVATE_IP:?set EC2_BROKER_2_PRIVATE_IP in .env}:${KAFKA_PORT:-9092}
+      KAFKA_CLUSTERS_0_READONLY: ${KAFKA_UI_READONLY:-false}
+      DYNAMIC_CONFIG_ENABLED: "false"
+      # Second layer on top of the SSM tunnel: anyone with SSM access still needs these credentials.
+      AUTH_TYPE: LOGIN_FORM
+      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USER:?set KAFKA_UI_USER in .env}
+      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD:?set KAFKA_UI_PASSWORD in .env}
+    ports:
+      # Loopback only; reached via SSM port forwarding.
+      - "127.0.0.1:${KAFKA_UI_PORT:-8080}:8080"
+    networks:
+      - kafka-net
+
+  # On-demand topic initializer. Run after ec2-broker-2 is online:
+  #   docker compose --profile init run --rm kafka-init
+  kafka-init:
+    image: confluentinc/cp-kafka:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
+    container_name: et-kafka-init
+    profiles: ["init"]
+    restart: "no"
+    depends_on:
+      kafka-broker-1:
+        condition: service_healthy
+    environment:
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
+      KAFKA_TOPIC_REPLICATION_FACTOR: ${KAFKA_TOPIC_REPLICATION_FACTOR:-2}
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
+      KAFKA_TOPIC_SALES_RAW: ${KAFKA_TOPIC_SALES_RAW:-ventas-raw}
+      KAFKA_TOPIC_SALES_RAW_DLQ: ${KAFKA_TOPIC_SALES_RAW_DLQ:-ventas-raw-dlq}
+      KAFKA_TOPIC_SALES_VALIDATED: ${KAFKA_TOPIC_SALES_VALIDATED:-ventas-validadas}
+      KAFKA_TOPIC_SALES_PROCESSED: ${KAFKA_TOPIC_SALES_PROCESSED:-ventas-procesadas}
+      KAFKA_TOPIC_SALES_REJECTED: ${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}
+      KAFKA_TOPIC_SALES_AGGREGATED: ${KAFKA_TOPIC_SALES_AGGREGATED:-ventas-agregadas}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        for topic in \
+          "$$KAFKA_TOPIC_SALES_RAW" \
+          "$$KAFKA_TOPIC_SALES_RAW_DLQ" \
+          "$$KAFKA_TOPIC_SALES_VALIDATED" \
+          "$$KAFKA_TOPIC_SALES_PROCESSED" \
+          "$$KAFKA_TOPIC_SALES_REJECTED" \
+          "$$KAFKA_TOPIC_SALES_AGGREGATED"; do
+          kafka-topics --bootstrap-server kafka-broker-1:9092 --create --if-not-exists \
+            --topic "$$topic" \
+            --partitions "$$KAFKA_TOPIC_PARTITIONS" \
+            --replication-factor "$$KAFKA_TOPIC_REPLICATION_FACTOR" \
+            --config "min.insync.replicas=$$KAFKA_MIN_INSYNC_REPLICAS"
+        done
+        kafka-topics --bootstrap-server kafka-broker-1:9092 --describe
+    networks:
+      - kafka-net
+
+volumes:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:
+
+networks:
+  kafka-net:
+    driver: bridge
