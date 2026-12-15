@@ -15,3 +15,6 @@ crash.log
 # OS files
 .DS_Store
 Thumbs.db
+
+# Kubernetes configuration generated from terraform outputs
+k8s/config.env

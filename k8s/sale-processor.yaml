@@ -1,0 +1,72 @@
+# MS Processor 2 (business, Kafka Streams): ventas-validadas -> ventas-procesadas /
+# ventas-agregadas. Runs on the "processing" node. The local state store lives in an
+# emptyDir: Kafka Streams rebuilds it from its changelog topics after a restart, so no
+# EBS volume (which would outlive the cluster) is needed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sale-processor
+  labels:
+    app: sale-processor
+spec:
+  replicas: 1
+  # A single Kafka Streams instance owns the state store: stop the old pod first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sale-processor
+  template:
+    metadata:
+      labels:
+        app: sale-processor
+    spec:
+      nodeSelector:
+        workload: processing
+      containers:
+        - name: sale-processor
+          image: sale-processor
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8083
+          env:
+            - name: SERVER_PORT
+              value: "8083"
+            - name: KAFKA_STREAMS_STATE_DIR
+              value: /var/lib/kafka-streams
+          envFrom:
+            - configMapRef:
+                name: et-sales-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 640Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: streams-state
+              mountPath: /var/lib/kafka-streams
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+      volumes:
+        - name: streams-state
+          emptyDir:
+            sizeLimit: 1Gi

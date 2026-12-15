@@ -1,6 +1,6 @@
-# Backend del Proyecto (BFF + MS CRUD)
+# Backend del Proyecto (BFF + MS CRUD + Procesadores Kafka)
 
-En esta carpeta están los **dos microservicios en Spring Boot (Java 17)** que forman el backend de la aplicación, cada uno con su propio `Dockerfile`, además del `docker-compose.yml` para levantarlos en local junto con **PostgreSQL**.
+En esta carpeta están los **cuatro microservicios en Spring Boot (Java 21)** que forman el backend de la aplicación, cada uno con su propio `Dockerfile`, además de `backend/docker-compose.yml` para pruebas locales sin Kafka (el stack completo con ZooKeeper y Apache Kafka se orquesta desde el `docker-compose.yml` de la raíz).
 
 ## ¿Qué hace cada microservicio?
 
@@ -24,6 +24,18 @@ Es el microservicio encargado de manejar los datos en **PostgreSQL** y comunicar
   - **Publicador a Kafka:** una tarea programada revisa la tabla `outbox_events`, envía los eventos pendientes al topic `ventas-raw` y los marca como publicados (`PUBLISHED`).
   - **Consumidores de Kafka:** escucha los topics `ventas-procesadas` y `ventas-rechazadas`. Cuando llega la respuesta del procesamiento, guarda el resultado final (total calculado o motivo de rechazo) junto con su ID de correlación en PostgreSQL, y recién ahí cambia el estado a `PROCESSED` o `REJECTED`.
   - **Consulta del panel:** el endpoint `GET /sales?status=PROCESSED` filtra explícitamente en base de datos solo las ventas `PROCESSED`, para que nunca se muestren ventas pendientes o rechazadas como si estuvieran listas.
+
+### 3. `SaleValidator` — MS Procesador 1 (Validación)
+Primera etapa del pipeline Kafka (`:8087` en host / `:8082` interno):
+- Consume `ventas-raw`.
+- Valida JSON/schema, campos requeridos (`eventId`, `saleId`, `storeId`, `eventTime`, `items`), rango de timestamp y reglas básicas de cantidad (`> 0`) y precio (`> 0`). Normaliza textos sin calcular el total final de negocio.
+- Enruta eventos válidos a `ventas-validadas` e inválidos a `ventas-raw-dlq` junto con un evento correlacionable en `ventas-rechazadas` si existe `saleId`.
+
+### 4. `SaleProcessor` — MS Procesador 2 (Negocio · Kafka Streams)
+Segunda etapa del pipeline Kafka (`:8088` en host / `:8083` interno):
+- Consume `ventas-validadas` usando **Kafka Streams** con estado persistente y recuperable (RocksDB en `/var/lib/kafka-streams` + changelog topics).
+- Deduplica idempotentemente por `eventId` (`processed-event-ids-store`), aplica reglas de negocio y calcula el total final.
+- Emite cada venta aprobada a `ventas-procesadas` (o rechazo de negocio a `ventas-rechazadas`) y mantiene agregados por tienda y ventana temporal basados en `eventTime` hacia `ventas-agregadas`.
 
 ---
 
@@ -112,9 +124,8 @@ Invoke-RestMethod -Uri "http://localhost:8085/sales?status=PROCESSED" -Headers $
 Si quieres ejecutar las pruebas unitarias y de integración con Gradle:
 
 ```powershell
-cd backend/Venta
-.\gradlew.bat test
-
-cd ../Administrador
-.\gradlew.bat test
+cd backend/Venta; .\gradlew.bat test
+cd ../SaleValidator; .\gradlew.bat test
+cd ../SaleProcessor; .\gradlew.bat test
+cd ../Administrador; .\gradlew.bat test
 ```

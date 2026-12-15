@@ -10,8 +10,9 @@ module "network" {
 module "security" {
   source = "./modules/security"
 
-  private_subnet_cidrs = var.private_subnet_cidrs
-  vpc_id               = module.network.vpc_id
+  monitoring_ingress_ports = var.monitoring_ingress_ports
+  private_subnet_cidrs     = var.private_subnet_cidrs
+  vpc_id                   = module.network.vpc_id
 }
 
 # Read at the root so that the module-level depends_on below does not defer them
@@ -80,4 +81,88 @@ module "compute" {
   # The boot script needs internet access: create the instances only once the
   # NAT gateway, its route and the egress rules exist.
   depends_on = [module.network, module.security]
+}
+
+# ---------------------------------------------------------------------------
+# EKS, container registry and public entry point
+# ---------------------------------------------------------------------------
+
+# AWS Academy does not allow creating IAM roles: the cluster and the nodes use
+# the lab role.
+data "aws_iam_role" "lab" {
+  name = "LabRole"
+}
+
+locals {
+  public_subnet_ids = values(module.network.public_subnet_ids)
+}
+
+module "ecr" {
+  source = "./modules/ecr"
+
+  name_prefix  = var.project_name
+  repositories = ["administrador", "venta", "sale-validator", "sale-processor"]
+}
+
+module "eks" {
+  source = "./modules/eks"
+
+  alb_security_group_id   = module.alb.security_group_id
+  bff_node_port           = var.bff_node_port
+  cluster_name            = "${var.project_name}-eks"
+  instance_type           = var.eks_node_instance_type
+  kafka_broker_port       = var.kafka_broker_port
+  kafka_security_group_id = module.security.kafka_security_group_id
+  kubernetes_version      = var.eks_version
+  rds_security_group_id   = module.security.rds_security_group_id
+  role_arn                = data.aws_iam_role.lab.arn
+  subnet_ids              = local.private_subnet_ids
+
+  # One node per workload: Administrador + Venta on "api", SaleValidator +
+  # SaleProcessor on "processing". The k8s/ manifests select them by label.
+  node_groups = {
+    api        = { subnet_index = 0 }
+    processing = { subnet_index = 1 }
+  }
+
+  # Nodes pull images through the NAT gateway.
+  depends_on = [module.network]
+}
+
+module "frontend" {
+  source = "./modules/frontend"
+
+  bucket_name = var.frontend_bucket_name
+  name_prefix = var.project_name
+}
+
+module "alb" {
+  source = "./modules/alb"
+
+  bff_autoscaling_group_name = module.eks.node_group_autoscaling_groups["api"]
+  bff_node_port              = var.bff_node_port
+  internal                   = var.alb_internal
+  kafka_security_group_id    = module.security.kafka_security_group_id
+  kafka_ui_instance_id       = module.compute.instances["ec2-zookeeper"].id
+  kafka_ui_port              = var.kafka_ui_port
+  name_prefix                = var.project_name
+  subnet_ids                 = var.alb_internal ? local.private_subnet_ids : local.public_subnet_ids
+  vpc_cidr                   = var.vpc_cidr
+  vpc_id                     = module.network.vpc_id
+  vpc_link_security_group_id = module.api_gateway.vpc_link_security_group_id
+}
+
+module "api_gateway" {
+  source = "./modules/api_gateway"
+
+  alb_dns_name         = module.alb.dns_name
+  alb_listener_arn     = module.alb.listener_arn
+  cors_allowed_origins = concat([module.frontend.url], var.extra_cors_origins)
+  entra_api_client_id  = var.entra_api_client_id
+  entra_tenant_id      = var.entra_tenant_id
+  name_prefix          = var.project_name
+  subnet_ids           = local.private_subnet_ids
+  use_vpc_link         = var.alb_internal
+  vpc_cidr             = var.vpc_cidr
+  vpc_id               = module.network.vpc_id
 }

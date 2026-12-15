@@ -52,8 +52,11 @@ class OutboxPublisherServiceTest {
 
         ArgumentCaptor<ProducerRecord<String, String>> recordCaptor = ArgumentCaptor.forClass(ProducerRecord.class);
         verify(kafkaTemplate).send(recordCaptor.capture());
-        assertThat(recordCaptor.getValue().topic()).isEqualTo("ventas-raw");
-        assertThat(recordCaptor.getValue().key()).isEqualTo("sale-101");
+        ProducerRecord<String, String> sentRecord = recordCaptor.getValue();
+        assertThat(sentRecord.topic()).isEqualTo("ventas-raw");
+        assertThat(sentRecord.key()).isEqualTo("sale-101");
+        assertThat(new String(sentRecord.headers().lastHeader("X-Event-Id").value())).isEqualTo("evt-101");
+        assertThat(new String(sentRecord.headers().lastHeader("X-Correlation-Id").value())).isEqualTo("corr-101");
         assertThat(pending.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
         assertThat(pending.getPublishedAt()).isNotNull();
         verify(repo).save(pending);

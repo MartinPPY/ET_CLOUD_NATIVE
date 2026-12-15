@@ -1,6 +1,6 @@
 # ZooKeeper + Kafka Broker 1 + Kafka UI (Kafbat) for the AWS cluster (runs on ec2-zookeeper).
-# Uses bridge networking with explicit host port bindings; Kafka UI listens on 127.0.0.1 only
-# and is accessed through an SSM port-forwarding tunnel.
+# Uses bridge networking with explicit host port bindings. Kafka UI is published at
+# <api_endpoint>/kafka-ui through the API Gateway and the internal ALB, with Entra ID login.
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:${CONFLUENT_VERSION:?set CONFLUENT_VERSION in .env}
@@ -76,13 +76,27 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: ${EC2_ZOOKEEPER_PRIVATE_IP:?set EC2_ZOOKEEPER_PRIVATE_IP in .env}:${KAFKA_PORT:-9092},${EC2_BROKER_2_PRIVATE_IP:?set EC2_BROKER_2_PRIVATE_IP in .env}:${KAFKA_PORT:-9092}
       KAFKA_CLUSTERS_0_READONLY: ${KAFKA_UI_READONLY:-false}
       DYNAMIC_CONFIG_ENABLED: "false"
-      # Second layer on top of the SSM tunnel: anyone with SSM access still needs these credentials.
-      AUTH_TYPE: LOGIN_FORM
-      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USER:?set KAFKA_UI_USER in .env}
-      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD:?set KAFKA_UI_PASSWORD in .env}
+      # Served under /kafka-ui so that the ALB and the API Gateway can route by path.
+      SERVER_SERVLET_CONTEXT_PATH: /kafka-ui
+      # Honour the Forwarded header added by API Gateway, so that redirects use the public host.
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      # Login with Microsoft Entra ID (OIDC). The API Gateway route has no JWT authorizer
+      # because browsers do not send a bearer token; Kafka UI runs the login itself.
+      AUTH_TYPE: OAUTH2
+      AUTH_OAUTH2_CLIENT_AZURE_PROVIDER: azure
+      AUTH_OAUTH2_CLIENT_AZURE_CLIENTNAME: Microsoft Entra ID
+      AUTH_OAUTH2_CLIENT_AZURE_CLIENTID: ${KAFKA_UI_ENTRA_CLIENT_ID:?set KAFKA_UI_ENTRA_CLIENT_ID in .env}
+      AUTH_OAUTH2_CLIENT_AZURE_CLIENTSECRET: ${KAFKA_UI_ENTRA_CLIENT_SECRET:?set KAFKA_UI_ENTRA_CLIENT_SECRET in .env}
+      AUTH_OAUTH2_CLIENT_AZURE_SCOPE: openid,profile,email
+      AUTH_OAUTH2_CLIENT_AZURE_AUTHORIZATIONGRANTTYPE: authorization_code
+      AUTH_OAUTH2_CLIENT_AZURE_REDIRECTURI: ${KAFKA_UI_OAUTH_REDIRECT_URI:?set KAFKA_UI_OAUTH_REDIRECT_URI in .env}
+      AUTH_OAUTH2_CLIENT_AZURE_ISSUERURI: https://login.microsoftonline.com/${ENTRA_TENANT_ID:?set ENTRA_TENANT_ID in .env}/v2.0
+      AUTH_OAUTH2_CLIENT_AZURE_JWKSETURI: https://login.microsoftonline.com/${ENTRA_TENANT_ID}/discovery/v2.0/keys
+      AUTH_OAUTH2_CLIENT_AZURE_USERNAMEATTRIBUTE: preferred_username
+      AUTH_OAUTH2_CLIENT_AZURE_CUSTOMPARAMS_TYPE: oauth
     ports:
-      # Loopback only; reached via SSM port forwarding.
-      - "127.0.0.1:${KAFKA_UI_PORT:-8080}:8080"
+      # Restricted by sg-kafka to the ALB security group (and still usable via SSM port forwarding).
+      - "${KAFKA_UI_PORT:-8080}:8080"
     networks:
       - kafka-net
 

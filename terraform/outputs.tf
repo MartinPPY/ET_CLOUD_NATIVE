@@ -37,3 +37,53 @@ output "vpc_id" {
   description = "ID of the VPC"
   value       = module.network.vpc_id
 }
+
+output "api_endpoint" {
+  description = "Public HTTPS endpoint of the API Gateway (VITE_API_BASE_URL of the frontend)"
+  value       = module.api_gateway.api_endpoint
+}
+
+output "cloudfront_distribution_id" {
+  description = "ID of the CloudFront distribution of the frontend"
+  value       = module.frontend.distribution_id
+}
+
+output "ecr_registry" {
+  description = "ECR registry host used to log in and tag images"
+  value       = split("/", module.ecr.repository_urls["administrador"])[0]
+}
+
+output "ecr_repository_urls" {
+  description = "ECR repository URL of each service"
+  value       = module.ecr.repository_urls
+}
+
+output "eks_cluster_name" {
+  description = "Name of the EKS cluster (aws eks update-kubeconfig --name)"
+  value       = module.eks.cluster_name
+}
+
+output "frontend_bucket" {
+  description = "S3 bucket that stores the frontend build"
+  value       = module.frontend.bucket_name
+}
+
+output "frontend_url" {
+  description = "HTTPS URL of the frontend (CloudFront)"
+  value       = module.frontend.url
+}
+
+output "kafka_bootstrap_servers" {
+  description = "Private bootstrap servers of the Kafka brokers"
+  value       = join(",", [for name in ["ec2-zookeeper", "ec2-broker-2"] : "${module.compute.instances[name].private_ip}:${var.kafka_broker_port}"])
+}
+
+output "kafka_ui_url" {
+  description = "Kafka UI behind the API Gateway (Entra ID login)"
+  value       = "${module.api_gateway.api_endpoint}/kafka-ui"
+}
+
+output "db_username" {
+  description = "Master username of the database (the password is never output)"
+  value       = var.db_username
+}

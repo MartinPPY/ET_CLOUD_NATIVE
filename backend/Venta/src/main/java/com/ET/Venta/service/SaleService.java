@@ -112,7 +112,9 @@ public class SaleService {
 
         saleRepository.save(sale);
 
+        String eventId = UUID.randomUUID().toString();
         SaleRawEvent rawEvent = new SaleRawEvent(
+                eventId,
                 saleId,
                 resolvedCorrelationId,
                 sale.getStoreId(),
@@ -122,7 +124,7 @@ public class SaleService {
         String payload = objectMapper.writeValueAsString(rawEvent);
 
         OutboxEventEntity outboxEvent = OutboxEventEntity.builder()
-                .id(UUID.randomUUID().toString())
+                .id(eventId)
                 .aggregateType(AGGREGATE_TYPE_SALE)
                 .aggregateId(saleId)
                 .eventType(EVENT_TYPE_SALE_CREATED)

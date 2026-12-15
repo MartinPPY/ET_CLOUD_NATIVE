@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 public class OutboxPublisherService {
 
     private static final String HEADER_CORRELATION_ID = "X-Correlation-Id";
+    private static final String HEADER_EVENT_ID = "X-Event-Id";
     private static final String HEADER_EVENT_TYPE = "X-Event-Type";
     private static final long SEND_TIMEOUT_SECONDS = 10L;
 
@@ -58,6 +59,12 @@ public class OutboxPublisherService {
                     event.getAggregateId(),
                     event.getPayload()
             );
+            if (event.getId() != null) {
+                record.headers().add(new RecordHeader(
+                        HEADER_EVENT_ID,
+                        event.getId().getBytes(StandardCharsets.UTF_8)
+                ));
+            }
             if (event.getCorrelationId() != null) {
                 record.headers().add(new RecordHeader(
                         HEADER_CORRELATION_ID,

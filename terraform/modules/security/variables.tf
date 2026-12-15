@@ -7,3 +7,8 @@ variable "vpc_id" {
   description = "ID of the VPC that holds the security groups"
   type        = string
 }
+
+variable "monitoring_ingress_ports" {
+  description = "TCP ports of the monitoring host that the Kafka and ZooKeeper hosts push telemetry to, keyed by purpose"
+  type        = map(number)
+}

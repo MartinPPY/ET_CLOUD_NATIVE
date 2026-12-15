@@ -50,6 +50,22 @@ variable "ec2_instance_type" {
   default     = "t3.medium"
 }
 
+variable "monitoring_ingress_ports" {
+  description = "TCP ports of the monitoring host that the Kafka and ZooKeeper hosts push telemetry to, keyed by purpose"
+  type        = map(number)
+  default = {
+    loki          = 3100
+    otlp_grpc     = 4317
+    otlp_http     = 4318
+    prometheus_rw = 9090
+  }
+
+  validation {
+    condition     = alltrue([for port in values(var.monitoring_ingress_ports) : port >= 1 && port <= 65535 && floor(port) == port])
+    error_message = "Every port must be an integer between 1 and 65535."
+  }
+}
+
 variable "private_subnet_cidrs" {
   description = "CIDR blocks of the private subnets, one per availability zone"
   type        = list(string)
@@ -87,4 +103,77 @@ variable "vpc_cidr" {
     condition     = can(cidrhost(var.vpc_cidr, 0))
     error_message = "The VPC CIDR block is not valid."
   }
+}
+
+variable "alb_internal" {
+  description = "Whether the ALB is internal (reached only through the API Gateway VPC link). Set to false only if AWS Academy blocks the VPC link."
+  type        = bool
+  default     = true
+}
+
+variable "bff_node_port" {
+  description = "Fixed NodePort of the BFF (Administrador) Service; must match k8s/administrador.yaml"
+  type        = number
+  default     = 30080
+
+  validation {
+    condition     = var.bff_node_port >= 30000 && var.bff_node_port <= 32767 && floor(var.bff_node_port) == var.bff_node_port
+    error_message = "The NodePort must be an integer between 30000 and 32767."
+  }
+}
+
+variable "eks_node_instance_type" {
+  description = "Instance type of the two EKS worker nodes"
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "eks_version" {
+  description = "Kubernetes version of the EKS cluster. Null uses the latest version available when the cluster is created."
+  type        = string
+  default     = null
+}
+
+variable "entra_api_client_id" {
+  description = "Application (client) ID of the Entra ID API app registration (BFF). Used as JWT audience."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-fA-F-]{36}$", var.entra_api_client_id))
+    error_message = "The client ID must be a GUID."
+  }
+}
+
+variable "entra_tenant_id" {
+  description = "Directory (tenant) ID of Microsoft Entra ID. Used to build the JWT issuer."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-fA-F-]{36}$", var.entra_tenant_id))
+    error_message = "The tenant ID must be a GUID."
+  }
+}
+
+variable "frontend_bucket_name" {
+  description = "Name of the S3 bucket that stores the frontend build (globally unique)"
+  type        = string
+  default     = "et-cloud-native-frontend"
+}
+
+variable "kafka_broker_port" {
+  description = "TCP port of the Kafka brokers that the EKS pods connect to"
+  type        = number
+  default     = 9092
+}
+
+variable "kafka_ui_port" {
+  description = "TCP port of Kafka UI on ec2-zookeeper; must match KAFKA_UI_PORT in deploy/ec2-zookeeper/kafka-ui/.env"
+  type        = number
+  default     = 8080
+}
+
+variable "extra_cors_origins" {
+  description = "Additional browser origins allowed by the API besides the CloudFront URL (for example http://localhost:5173)"
+  type        = list(string)
+  default     = []
 }

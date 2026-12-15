@@ -1,6 +1,6 @@
-# Full local production-like stack: Frontend (Nginx + React), BFF (Administrador),
-# MS CRUD (Venta), and PostgreSQL 16.
-# Apache Kafka is intentionally excluded (APP_KAFKA_ENABLED=false).
+# Full local production-like stack:
+# Frontend (Nginx + React) -> BFF (Administrador) -> MS CRUD (Venta) -> PostgreSQL 16
+# + Apache Kafka + ZooKeeper (1 broker, RF=1) + Stage 1 (SaleValidator) + Stage 2 (SaleProcessor).
 services:
   postgres:
     image: postgres:16-alpine
@@ -21,6 +21,102 @@ services:
     networks:
       - app-net
 
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.1
+    container_name: et-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_4LW_COMMANDS_WHITELIST: ruok,srvr
+    ports:
+      - "${ZOOKEEPER_PORT:-2181}:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD-SHELL", "cub zk-ready localhost:2181 5 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 10
+    networks:
+      - app-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: et-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:29092 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 25s
+      retries: 10
+    networks:
+      - app-net
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: et-kafka-init
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        PARTITIONS="${KAFKA_TOPIC_PARTITIONS:-3}"
+        for topic in \
+          "${KAFKA_TOPIC_SALES_RAW:-ventas-raw}" \
+          "${KAFKA_TOPIC_SALES_RAW_DLQ:-ventas-raw-dlq}" \
+          "${KAFKA_TOPIC_SALES_VALIDATED:-ventas-validadas}" \
+          "${KAFKA_TOPIC_SALES_PROCESSED:-ventas-procesadas}" \
+          "${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}" \
+          "${KAFKA_TOPIC_SALES_AGGREGATED:-ventas-agregadas}"; do
+          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists \
+            --topic "$$topic" --partitions "$$PARTITIONS" --replication-factor 1
+        done
+        kafka-topics --bootstrap-server kafka:29092 --list
+    networks:
+      - app-net
+
+  # Web UI to browse topics, messages and consumer groups. Bound to localhost only.
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:${KAFKA_UI_VERSION:-v1.5.1}
+    container_name: et-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${KAFKA_UI_CLUSTER_NAME:-et-local}
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_READONLY: ${KAFKA_UI_READONLY:-false}
+      DYNAMIC_CONFIG_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8089}:8080"
+    networks:
+      - app-net
+
   ms-crud:
     build:
       context: ./backend/Venta
@@ -29,18 +125,92 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       SERVER_PORT: 8081
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-sales_db}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-sales_user}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-sales_pass}
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
-      APP_KAFKA_ENABLED: "false"
+      APP_KAFKA_ENABLED: ${APP_KAFKA_ENABLED:-true}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_TOPIC_SALES_RAW: ${KAFKA_TOPIC_SALES_RAW:-ventas-raw}
+      KAFKA_TOPIC_SALES_PROCESSED: ${KAFKA_TOPIC_SALES_PROCESSED:-ventas-procesadas}
+      KAFKA_TOPIC_SALES_REJECTED: ${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}
+      APP_OUTBOX_POLL_INTERVAL_MS: ${APP_OUTBOX_POLL_INTERVAL_MS:-1000}
       APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
     ports:
       - "${MS_CRUD_PORT:-8086}:8081"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks:
+      - app-net
+
+  sale-validator:
+    build:
+      context: ./backend/SaleValidator
+      dockerfile: Dockerfile
+    container_name: et-sale-validator
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: 8082
+      APP_KAFKA_ENABLED: ${APP_KAFKA_ENABLED:-true}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_CONSUMER_GROUP_ID: ${KAFKA_VALIDATOR_GROUP_ID:-sales-validator}
+      KAFKA_TOPIC_SALES_RAW: ${KAFKA_TOPIC_SALES_RAW:-ventas-raw}
+      KAFKA_TOPIC_SALES_VALIDATED: ${KAFKA_TOPIC_SALES_VALIDATED:-ventas-validadas}
+      KAFKA_TOPIC_SALES_RAW_DLQ: ${KAFKA_TOPIC_SALES_RAW_DLQ:-ventas-raw-dlq}
+      KAFKA_TOPIC_SALES_REJECTED: ${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}
+      APP_VALIDATOR_MAX_PAST_AGE: ${APP_VALIDATOR_MAX_PAST_AGE:-P30D}
+      APP_VALIDATOR_MAX_FUTURE_SKEW: ${APP_VALIDATOR_MAX_FUTURE_SKEW:-PT5M}
+    ports:
+      - "${SALE_VALIDATOR_PORT:-8087}:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks:
+      - app-net
+
+  sale-processor:
+    build:
+      context: ./backend/SaleProcessor
+      dockerfile: Dockerfile
+    container_name: et-sale-processor
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: 8083
+      APP_KAFKA_ENABLED: ${APP_KAFKA_ENABLED:-true}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_STREAMS_APPLICATION_ID: ${KAFKA_STREAMS_APPLICATION_ID:-sales-business-processor}
+      KAFKA_STREAMS_STATE_DIR: /var/lib/kafka-streams
+      KAFKA_STREAMS_COMMIT_INTERVAL_MS: ${KAFKA_STREAMS_COMMIT_INTERVAL_MS:-1000}
+      KAFKA_STREAMS_CACHE_MAX_BYTES: ${KAFKA_STREAMS_CACHE_MAX_BYTES:-0}
+      KAFKA_TOPIC_SALES_VALIDATED: ${KAFKA_TOPIC_SALES_VALIDATED:-ventas-validadas}
+      KAFKA_TOPIC_SALES_PROCESSED: ${KAFKA_TOPIC_SALES_PROCESSED:-ventas-procesadas}
+      KAFKA_TOPIC_SALES_REJECTED: ${KAFKA_TOPIC_SALES_REJECTED:-ventas-rechazadas}
+      KAFKA_TOPIC_SALES_AGGREGATED: ${KAFKA_TOPIC_SALES_AGGREGATED:-ventas-agregadas}
+      APP_PROCESSOR_WINDOW_SIZE: ${APP_PROCESSOR_WINDOW_SIZE:-PT1M}
+      APP_PROCESSOR_WINDOW_GRACE: ${APP_PROCESSOR_WINDOW_GRACE:-PT15S}
+      APP_PROCESSOR_MAX_ITEM_QUANTITY: ${APP_PROCESSOR_MAX_ITEM_QUANTITY:-100}
+      APP_PROCESSOR_MAX_SALE_TOTAL: ${APP_PROCESSOR_MAX_SALE_TOTAL:-50000000}
+    ports:
+      - "${SALE_PROCESSOR_PORT:-8088}:8083"
+    volumes:
+      - sale_processor_state:/var/lib/kafka-streams
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8083/actuator/health || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 30s
@@ -57,6 +227,7 @@ services:
       ms-crud:
         condition: service_healthy
     environment:
+      JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
       SERVER_PORT: 8080
       CRUD_BASE_URL: http://ms-crud:8081
       APP_AUTH_MODE: ${APP_AUTH_MODE:-entra}
@@ -104,6 +275,10 @@ services:
 
 volumes:
   postgres_data:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:
+  sale_processor_state:
 
 networks:
   app-net:

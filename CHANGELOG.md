@@ -36,11 +36,31 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   Debian 13, Docker, Docker Compose y agente SSM, con grupos de seguridad separados para Kafka y monitoreo.
 - Orquestación unificada en `docker-compose.yml` raíz y `.env.example` para ejecutar Frontend + BFF + MS CRUD + PostgreSQL en modo producción local con Microsoft Entra ID y sin Kafka (`APP_KAFKA_ENABLED=false`).
 - Filtro `CorrelationIdResponseFilter` en el BFF (`backend/Administrador`) para propagar y devolver `X-Correlation-Id` en todas las respuestas, más soporte CORS explícito para `Accept` y pruebas de preflight.
+- Servicio local de **Apache Kafka + ZooKeeper** (`confluentinc/cp-zookeeper:7.7.1`, `confluentinc/cp-kafka:7.7.1`, `kafka-init` con 6 topics explícitos) en el `docker-compose.yml` raíz con `APP_KAFKA_ENABLED=true` en `ms-crud`.
+- Microservicio **MS Procesador 1 · Validación** (`backend/SaleValidator`) en Spring Boot 4.2 / Java 21 que valida y normaliza `ventas-raw` hacia `ventas-validadas` y enruta inválidos a `ventas-raw-dlq` + `ventas-rechazadas`.
+- Microservicio **MS Procesador 2 · Negocio** (`backend/SaleProcessor`) en Spring Boot 4.2 / Java 21 con **Kafka Streams** (estado persistente recuperable) para deduplicación idempotente por `eventId`, cálculo de total final hacia `ventas-procesadas` y agregación por tienda/ventana con `eventTime` hacia `ventas-agregadas`.
+- Kafka UI (Kafbat `v1.5.1`) en el `docker-compose.yml` raíz, disponible en `http://localhost:8089` (solo `127.0.0.1`).
+- Despliegue de Kafka UI para `ec2-zookeeper` (`deploy/ec2-zookeeper/kafka-ui`), accesible por túnel SSM y con login,
+  sin abrir puertos en los grupos de seguridad.
+- Cluster **EKS** en Terraform para AWS Academy, sin Auto Mode y destruible por completo con `terraform destroy`, con
+  2 nodos: `api` (Administrador + Venta) y `processing` (SaleValidator + SaleProcessor).
+- Repositorios **ECR** para las imágenes de los cuatro microservicios.
+- **API Gateway** HTTP con **JWT Authorizer** de Microsoft Entra ID que llega por VPC Link a un **ALB interno**
+  (`alb-sg`) hacia el BFF; acceso del cluster a RDS (`rds-sg`) y a Kafka.
+- Frontend en el bucket privado `et-cloud-native-frontend` servido por **CloudFront** (HTTPS).
+- Manifiestos de Kubernetes en `k8s/` y guía `DEPLOY_EKS.md` con los comandos de build, push a ECR, despliegue y
+  destrucción.
 
 ### Changed
+- Contrato Outbox de `backend/Venta` (`SaleRawEvent` y `OutboxPublisherService`) ampliado de forma compatible hacia atrás con `eventId` y cabecera Kafka `X-Event-Id`.
 - Backend (`Administrador` y `Venta`) actualizado de Java 17 a Java 21 (toolchain de Gradle e imágenes Docker).
 - Cliente HTTP del frontend (`frontend/src/api/httpApi.ts`) mejorado con envío automático de `X-Correlation-Id`, lectura de detalles de error del BFF (`ApiErrorResponse`) y manejo claro de errores de conexión.
 - `ShopPage` reinicia `Idempotency-Key` al modificar el carrito o cambiar de tienda tras un error, preservándola en reintentos del mismo checkout.
+- `sg-monitoring` acepta tráfico desde `sg-kafka` solo por TCP en los puertos de envío de telemetría (Loki 3100, OTLP
+  4317/4318 y Prometheus remote write 9090), configurables con `monitoring_ingress_ports`.
+- Kafka UI de `ec2-zookeeper` (`deploy/zookeeper`) se publica en `<api_endpoint>/kafka-ui` a través de API Gateway y
+  del ALB interno, con login OAuth2 de Microsoft Entra ID en lugar de usuario y contraseña; `sg-kafka` solo acepta su
+  puerto desde `alb-sg`.
 - `SalesPage` carga tiendas en paralelo junto a las ventas procesadas para mostrar nombres legibles de tienda manteniendo el filtro estricto `PROCESSED`.
 
 ## [0.1.0] - 2026-12-09

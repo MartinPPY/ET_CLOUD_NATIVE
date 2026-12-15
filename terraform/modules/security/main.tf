@@ -44,6 +44,17 @@ resource "aws_vpc_security_group_ingress_rule" "kafka_from_monitoring" {
   ip_protocol                  = "-1"
 }
 
+resource "aws_vpc_security_group_ingress_rule" "monitoring_from_kafka" {
+  for_each = var.monitoring_ingress_ports
+
+  security_group_id            = aws_security_group.monitoring.id
+  description                  = "Telemetry pushed by Kafka and ZooKeeper hosts (${each.key})"
+  referenced_security_group_id = aws_security_group.kafka.id
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+}
+
 resource "aws_vpc_security_group_egress_rule" "kafka" {
   security_group_id = aws_security_group.kafka.id
   description       = "Outbound traffic (packages and SSM through the NAT gateway)"
